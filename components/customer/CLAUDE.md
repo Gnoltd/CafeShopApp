@@ -14,8 +14,8 @@ if it ever looks stale rather than trusting this list from memory.
   to `Brand.name`) with the scan-QR button + "View Menu" link, a
   best-sellers row (`is_popular` and `is_available`, max 6, each links to
   `/menu/[id]`), and a shop-info card (address/hours/phone). Motion is
-  just the `home-rise` fade-in. **No link to `/login` anywhere on guest
-  screens** — staff reach it by typing the URL; `RoleBadge` renders
+  just the `home-rise` fade-in. **No link to `/login` on the guest page
+  itself** — staff reach it via "Đăng nhập nhân viên" in the ⚙ preferences dialog (`header-actions-stack.tsx`); `RoleBadge` renders
   nothing for a plain guest and only shows for a signed-in role or a
   guest with a scanned table.
 - **`scan-qr-button.tsx`** — thin client wrapper: a button that opens
@@ -27,11 +27,10 @@ if it ever looks stale rather than trusting this list from memory.
   prop-driven (`categories`, `items`, `onAddItem`, `cartItemCount`,
   `cartSubtotal`, `onViewCart`, `canOrder`) — it no longer has any
   internal `useCart()` fallback (that hook is deleted entirely, see
-  below). When `canOrder={false}` (the standalone `/menu` page), every
-  add-to-cart control renders `disabled` with a `title` tooltip
-  ("Scan the table's QR to order" — this project's standard
-  "disabled + tooltip" convention for an unbacked action) instead of
-  doing nothing silently. When `canOrder` is true (inside a table
+  below). When `canOrder={false}` (the standalone `/menu` page), tapping a
+  card or its "+" opens `SizeExtrasSheet` in place (instant, no route
+  change); its CTA goes to the remembered Guest Active Table or opens the
+  QR scanner (picked size/extras are not carried over). When `canOrder` is true (inside a table
   session), tapping an item either adds it directly or opens
   `quick-add-popup.tsx`'s size/extras sheet first.
 - **`product-detail.tsx`** — `/menu/[itemId]`'s read-only detail view

@@ -121,9 +121,9 @@ export function MenuCategoriesCard({
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-2">
           {categories.map((category) => (
-            <span key={category.id} className="nb-border-sm rounded-full bg-chip px-3 py-1 text-xs font-extrabold text-foreground">
+            <span key={category.id} className="nb-border-sm inline-flex min-h-9 items-center rounded-full bg-chip px-3 text-sm font-semibold text-foreground">
               {locale === "vi" ? category.nameVi : category.nameEn} · {itemCountByCategory[category.id] ?? 0}
             </span>
           ))}

@@ -9,6 +9,7 @@ import { BottomSheet } from "@/components/motion/bottom-sheet"
 import { DialogClose, DialogTitle } from "@/components/ui/dialog"
 import { SegmentedControl } from "@/components/motion/segmented-control"
 import { PressFeedback } from "@/components/motion/press-feedback"
+import { ItemImage } from "@/components/customer/item-image"
 import { useSizeModifierSelection } from "@/hooks/useSizeModifierSelection"
 import type { MenuItemSelection } from "@/lib/menu-selection-types"
 import type { MenuItem } from "@/lib/supabase/menu-data"
@@ -22,10 +23,13 @@ export function SizeExtrasSheet({
   item,
   onAdd,
   onClose,
+  actionLabel,
 }: {
   item: MenuItem
   onAdd: (selection: MenuItemSelection) => void
   onClose: () => void
+  /** Overrides the default "Add" CTA (e.g. "Scan QR to order" on the public menu). */
+  actionLabel?: string
 }) {
   const locale = useLocale()
   const t = useTranslations("Menu")
@@ -60,6 +64,12 @@ export function SizeExtrasSheet({
       </div>
 
       <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto px-5 py-4">
+        <ItemImage item={item} className="aspect-[16/10] w-full shrink-0 rounded-xl" sizes="(max-width: 768px) 100vw, 480px" />
+        {(locale === "vi" ? item.descriptionVi : item.descriptionEn) && (
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {locale === "vi" ? item.descriptionVi : item.descriptionEn}
+          </p>
+        )}
         {item.hasSizeOptions && item.sizes.length > 0 && (
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("size")}</span>
@@ -146,10 +156,10 @@ export function SizeExtrasSheet({
         ))}
       </div>
 
-      <div className="flex items-center justify-between border-t px-5 py-4">
-        <span className="text-lg font-bold text-primary">{formatVND(price)}</span>
-        <Button onClick={handleAdd} className="h-11 rounded-xl px-6 font-bold">
-          {t("add")}
+      <div className="flex items-center justify-between gap-3 border-t px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <span className="shrink-0 text-lg font-bold text-primary">{formatVND(price)}</span>
+        <Button onClick={handleAdd} className="h-12 min-w-0 flex-1 rounded-xl px-5 font-bold sm:flex-none">
+          <span className="truncate">{actionLabel ?? t("add")}</span>
         </Button>
       </div>
     </BottomSheet>

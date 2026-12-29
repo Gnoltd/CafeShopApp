@@ -12,6 +12,9 @@ import { formatVND } from "@/lib/format"
 import type { MenuItemSelection } from "@/lib/menu-selection-types"
 import { ItemImage } from "@/components/customer/item-image"
 import { QuickAddPopup } from "@/components/customer/quick-add-popup"
+import { SizeExtrasSheet } from "@/components/shared/size-extras-sheet"
+import { QrScannerOverlay } from "@/components/customer/qr-scanner-overlay"
+import { useGuestActiveTable } from "@/lib/guest-active-table"
 import { SegmentedControl } from "@/components/motion/segmented-control"
 import { MenuOrderingNotice } from "@/components/customer/menu-ordering-notice"
 import { StaggerList, StaggerItem } from "@/components/motion/stagger-list"
@@ -47,6 +50,11 @@ export function MenuBrowser({
   const [selectedCategory, setSelectedCategory] = useState<string>(ALL_CATEGORY)
   const [searchQuery, setSearchQuery] = useState("")
   const [quickAddItem, setQuickAddItem] = useState<MenuItem | null>(null)
+  // Public /menu (canOrder=false): item details open in a sheet from data
+  // already on the client — no route change, so it's instant.
+  const [previewItem, setPreviewItem] = useState<MenuItem | null>(null)
+  const [scanning, setScanning] = useState(false)
+  const activeTable = useGuestActiveTable()
 
   const name = (item: MenuItem) => (locale === "vi" ? item.nameVi : item.nameEn)
   const description = (item: MenuItem) => (locale === "vi" ? item.descriptionVi : item.descriptionEn)
@@ -70,7 +78,14 @@ export function MenuBrowser({
       setQuickAddItem(item)
       return
     }
-    router.push(`/menu/${item.id}`)
+    setPreviewItem(item)
+  }
+
+  // shortcut: the size/extras picked in the preview are not carried over to the
+  // table session; carry them if guests ask for it.
+  function orderFromPreview() {
+    if (activeTable?.qrToken) router.push(`/table/${activeTable.qrToken}`)
+    else setScanning(true)
   }
 
   function quickAdd(item: MenuItem) {
@@ -104,7 +119,7 @@ export function MenuBrowser({
       <SegmentedControl
         variant="chips"
         layoutId="menu-category-pill"
-        className="mb-6"
+        className="-mx-4 mb-6 px-4 sm:-mx-6 sm:px-6 md:mx-0 md:flex-wrap md:px-0"
         value={selectedCategory}
         onChange={setSelectedCategory}
         options={[
@@ -162,25 +177,22 @@ export function MenuBrowser({
                 <p className="line-clamp-1 text-xs text-muted-foreground md:line-clamp-2 md:text-sm md:h-10">{description(item)}</p>
                 <div className="mt-1 flex items-center justify-between">
                   <span className="font-extrabold text-price md:text-base">{formatVND(item.basePrice)}</span>
-                  {item.isAvailable && canOrder ? (
+                  {item.isAvailable ? (
                     <motion.button
                       type="button"
-                      role="button"
-                      aria-label={t("add")}
-                      disabled={!canOrder}
-                      title={canOrder ? undefined : t("scanToOrder")}
+                      aria-label={canOrder ? t("add") : t("orderNow")}
                       whileTap={TAP_SCALE}
                       transition={TAP_TRANSITION}
-                      onClick={() => quickAdd(item)}
-                      className="pointer-events-auto nb-border-sm nb-shadow-sm flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-50 disabled:cursor-not-allowed"
+                      onClick={() => (canOrder ? quickAdd(item) : setPreviewItem(item))}
+                      className="pointer-events-auto nb-border-sm flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
                     >
-                      <Plus className="h-4 w-4" />
+                      <Plus className="h-5 w-5" />
                     </motion.button>
-                  ) : !item.isAvailable ? (
+                  ) : (
                     <span className="flex items-center gap-1 text-xs text-muted-foreground">
                       <Ban className="h-4 w-4" />{t("unavailable")}
                     </span>
-                  ) : null}
+                  )}
                 </div>
               </div>
             </div>
@@ -205,7 +217,17 @@ export function MenuBrowser({
         {quickAddItem && canOrder && onAddItem && (
           <QuickAddPopup key="quick-add-popup" item={quickAddItem} onClose={() => setQuickAddItem(null)} onAdd={onAddItem} />
         )}
+        {previewItem && !canOrder && (
+          <SizeExtrasSheet
+            key="menu-preview-sheet"
+            item={previewItem}
+            onClose={() => setPreviewItem(null)}
+            onAdd={orderFromPreview}
+            actionLabel={activeTable?.qrToken ? t("orderAtTable", { number: activeTable.number }) : t("scanAndOrder")}
+          />
+        )}
       </AnimatePresence>
+      {scanning && <QrScannerOverlay onClose={() => setScanning(false)} />}
     </div>
   )
 }

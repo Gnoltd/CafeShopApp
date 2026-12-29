@@ -152,7 +152,7 @@ export function MenuManagement({
           <h2 className="text-2xl font-bold text-card-foreground">{t("title")}</h2>
           <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
         </div>
-        <Button variant="neubrutal" className="h-10 gap-2" onClick={() => setFormMode({ type: "add" })}>
+        <Button variant="neubrutal" className="h-12 w-full gap-2 sm:h-10 sm:w-auto" onClick={() => setFormMode({ type: "add" })}>
           <Plus className="h-4 w-4" />
           {t("addItem")}
         </Button>
@@ -210,10 +210,10 @@ export function MenuManagement({
             setCurrentPage(1)
           }}
           placeholder={t("searchPlaceholder")}
-          className="nb-border-sm h-10 rounded-lg bg-card pl-9"
+          className="nb-border-sm h-11 rounded-xl bg-card pl-9"
         />
       </div>
-      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
+      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0 [&::-webkit-scrollbar]:hidden">
         <button
           type="button"
           onClick={() => {
@@ -221,10 +221,10 @@ export function MenuManagement({
             setCurrentPage(1)
           }}
           className={cn(
-            "nb-border-sm nb-shadow-sm nb-press-sm shrink-0 rounded-lg px-3 py-1.5 text-sm font-extrabold",
+            "nb-border-sm inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full px-4 text-sm font-bold transition-colors",
             selectedCategoryIds.length === 0
               ? "bg-primary text-primary-foreground"
-              : "bg-card text-muted-foreground"
+              : "bg-muted text-muted-foreground"
           )}
         >
           {t("allCategories")}
@@ -242,8 +242,8 @@ export function MenuManagement({
                 setCurrentPage(1)
               }}
               className={cn(
-                "nb-border-sm nb-shadow-sm nb-press-sm flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-extrabold",
-                isOn ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground"
+                "nb-border-sm inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-sm font-bold transition-colors",
+                isOn ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
               )}
             >
               {isOn && <Check className="h-3.5 w-3.5" />}
@@ -263,18 +263,18 @@ export function MenuManagement({
           const Icon = ICONS[item.icon]
           const isAvailable = item.isAvailable
           return (
-            <div key={item.id} className="nb-border-sm nb-shadow-sm flex flex-col gap-3 rounded-xl bg-card p-4">
+            <div key={item.id} className="nb-border-sm nb-shadow-sm flex flex-col gap-3 rounded-xl bg-card p-3">
               <div className="flex items-center gap-3">
                 {item.imageUrl ? (
                   <Image
                     src={item.imageUrl}
                     alt=""
-                    width={48}
-                    height={48}
-                    className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                    width={56}
+                    height={56}
+                    className="h-14 w-14 shrink-0 rounded-xl object-cover"
                   />
                 ) : (
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
                     <Icon className="h-6 w-6" />
                   </div>
                 )}
@@ -296,8 +296,8 @@ export function MenuManagement({
                 <span className="shrink-0 font-bold text-primary">{formatVND(item.basePrice)}</span>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1">
+              <div className="flex items-center justify-between gap-2 border-t pt-2">
+                <div className="flex min-w-0 flex-wrap gap-1">
                   {item.categoryIds.map((categoryId) => (
                     <span
                       key={categoryId}
@@ -307,7 +307,7 @@ export function MenuManagement({
                     </span>
                   ))}
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     role="switch"
@@ -331,7 +331,7 @@ export function MenuManagement({
                     onClick={() => setFormMode({ type: "edit", item })}
                     aria-label={t("edit")}
                     title={t("edit")}
-                    className="rounded-lg p-2 text-secondary transition-colors hover:bg-secondary/10"
+                    className="flex size-11 items-center justify-center rounded-lg text-secondary transition-colors hover:bg-secondary/10"
                   >
                     <Pencil className="h-4 w-4" />
                   </button>
@@ -340,7 +340,7 @@ export function MenuManagement({
                     onClick={() => setItemPendingDelete(item)}
                     aria-label={t("delete")}
                     title={t("delete")}
-                    className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                    className="flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -350,7 +350,7 @@ export function MenuManagement({
           )
         })}
 
-        <div className="flex flex-col items-center justify-between gap-3 rounded-xl border bg-muted/40 px-4 py-3">
+        <div className="flex flex-col items-center justify-between gap-3 rounded-xl border bg-muted/40 px-3 py-3">
           <span className="text-xs text-muted-foreground">
             {t("showingItems", {
               start: visibleItems.length === 0 ? 0 : pageStart + 1,
@@ -358,7 +358,7 @@ export function MenuManagement({
               total: visibleItems.length,
             })}
           </span>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap justify-center gap-1.5 [&>button]:min-h-11 [&>button]:min-w-11">
             <button
               type="button"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}

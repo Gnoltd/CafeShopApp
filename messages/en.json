@@ -77,7 +77,8 @@
   "RoleNav": {
     "badgeTable": "Table {number}",
     "badgeStaff": "Staff",
-    "badgeAdmin": "Admin"
+    "badgeAdmin": "Admin",
+    "staffLogin": "Staff login"
   },
   "Staff": {
     "kitchenDisplayTitle": "Kitchen Display",
@@ -105,7 +106,10 @@
     "emptyResults": "No matching items found.",
     "extrasLabel": "Extras",
     "freeLabel": "Free",
-    "scanToOrder": "Scan the table's QR code to order"
+    "scanToOrder": "Scan the table's QR code to order",
+    "orderNow": "Order",
+    "orderAtTable": "Order at Table {number}",
+    "scanAndOrder": "Scan QR to order"
   },
   "TableLanding": {
     "invalidTitle": "Invalid Table Code",

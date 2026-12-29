@@ -21,12 +21,14 @@ const VARIANT_STYLES = {
   chips: {
     // min-h-11 (44px): the un-bumped py-2 chip only reached ~36px tall,
     // below the WCAG 2.5.5/Apple HIG 44x44 touch-target minimum.
-    container: "flex gap-2 overflow-x-auto pb-1",
+    container: "flex gap-2 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
     option:
-      "nb-border-sm relative inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-muted px-4 py-2 text-sm font-medium transition-colors",
+      "nb-border-sm relative inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-muted px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors",
     activeText: "text-primary-foreground",
     inactiveText: "text-muted-foreground hover:bg-accent/40",
-    pill: "nb-border-sm absolute inset-0 rounded-full bg-primary",
+    // -inset-0.5 = the chip's own 2px border: the pill sits exactly on top of
+    // it instead of drawing a second border inside it (the old double ring).
+    pill: "nb-border-sm absolute -inset-0.5 rounded-full bg-primary",
   },
 } as const
 

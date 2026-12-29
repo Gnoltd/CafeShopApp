@@ -18,14 +18,14 @@ export function AdminMobileHeader({ onOpenMenu, role }: { onOpenMenu: () => void
 
   return (
     <header
-      className="flex h-14 shrink-0 items-center gap-2 border-b bg-card pl-2 md:hidden"
+      className="flex h-14 shrink-0 items-center gap-3 border-b bg-card pl-4 md:hidden"
       style={{ paddingRight: `${clearance}px` } as React.CSSProperties}
     >
       <button
         type="button"
         onClick={onOpenMenu}
         aria-label={tNav("openMenu")}
-        className="nb-border-sm shrink-0 rounded-lg bg-card p-1.5 text-card-foreground"
+        className="nb-border-sm flex size-11 shrink-0 items-center justify-center rounded-xl bg-card text-card-foreground"
       >
         <Menu className="h-5 w-5" />
       </button>

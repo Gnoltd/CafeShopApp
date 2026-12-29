@@ -77,7 +77,8 @@
   "RoleNav": {
     "badgeTable": "Bàn {number}",
     "badgeStaff": "Nhân Viên",
-    "badgeAdmin": "Quản Trị"
+    "badgeAdmin": "Quản Trị",
+    "staffLogin": "Đăng nhập nhân viên"
   },
   "Staff": {
     "kitchenDisplayTitle": "Màn Hình Bếp",
@@ -105,7 +106,10 @@
     "emptyResults": "Không tìm thấy món phù hợp.",
     "extrasLabel": "Món Thêm",
     "freeLabel": "Miễn phí",
-    "scanToOrder": "Quét mã QR tại bàn để đặt món"
+    "scanToOrder": "Quét mã QR tại bàn để đặt món",
+    "orderNow": "Gọi món",
+    "orderAtTable": "Gọi món tại Bàn {number}",
+    "scanAndOrder": "Quét QR để gọi món"
   },
   "TableLanding": {
     "invalidTitle": "Mã Bàn Không Hợp Lệ",

@@ -127,9 +127,9 @@ export function StaffAccounts() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-2xl font-bold text-card-foreground">{t("title")}</h2>
-        <Button variant="neubrutal" className="h-10 gap-2" onClick={() => setFormMode({ type: "add" })}>
+        <Button variant="neubrutal" className="h-12 w-full gap-2 sm:h-10 sm:w-auto" onClick={() => setFormMode({ type: "add" })}>
           <Plus className="h-4 w-4" />
           {t("addStaff")}
         </Button>
@@ -193,7 +193,7 @@ export function StaffAccounts() {
             <div
               key={member.id}
               className={cn(
-                "nb-border-sm nb-shadow-sm flex items-center gap-3 rounded-lg bg-card p-3",
+                "nb-border-sm nb-shadow-sm flex items-center gap-3 rounded-xl bg-card p-3",
                 !member.isActive && "opacity-60"
               )}
             >
@@ -208,7 +208,7 @@ export function StaffAccounts() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-extrabold text-card-foreground">{member.fullName}</p>
-                  <p className="truncate text-[10px] font-semibold text-muted-foreground">{member.email}</p>
+                  <p className="truncate text-xs font-medium text-muted-foreground">{member.email}</p>
                 </div>
               </button>
               <div className="flex shrink-0 flex-col items-end gap-1">
@@ -226,7 +226,7 @@ export function StaffAccounts() {
                   disabled={member.id === currentUserId}
                   title={member.id === currentUserId ? t("cannotDisableSelf") : undefined}
                   className={cn(
-                    "text-[10px] font-extrabold underline underline-offset-2 disabled:pointer-events-none disabled:text-muted-foreground/50",
+                    "-mr-1 min-h-11 px-1 text-xs font-extrabold underline underline-offset-2 disabled:pointer-events-none disabled:text-muted-foreground/50",
                     member.isActive ? "text-destructive" : "text-success"
                   )}
                 >
@@ -245,7 +245,7 @@ export function StaffAccounts() {
               total: staff.length,
             })}
           </span>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap justify-center gap-1.5 [&>button]:min-h-11 [&>button]:min-w-11">
             <button
               type="button"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}

@@ -43,6 +43,17 @@ vi.mock("@/components/customer/item-image", () => ({
 vi.mock("@/components/customer/quick-add-popup", () => ({
   QuickAddPopup: () => <div role="dialog">Item options</div>,
 }))
+vi.mock("@/components/shared/size-extras-sheet", () => ({
+  SizeExtrasSheet: ({ actionLabel, onAdd }: { actionLabel?: string; onAdd: () => void }) => (
+    <div role="dialog">
+      Preview
+      <button onClick={onAdd}>{actionLabel}</button>
+    </div>
+  ),
+}))
+vi.mock("@/components/customer/qr-scanner-overlay", () => ({
+  QrScannerOverlay: () => <div>QR scanner</div>,
+}))
 vi.mock("@/components/customer/scan-qr-button", () => ({
   ScanQrButton: () => <button>Scan QR</button>,
 }))
@@ -72,14 +83,25 @@ const items: MenuItem[] = [
 ]
 
 describe("MenuBrowser — canOrder=false", () => {
-  it("offers QR entry instead of a disabled ordering action", async () => {
+  it("opens an instant preview with an order button that leads to the QR scanner", async () => {
     const onAddItem = vi.fn()
     render(
       <MenuBrowser categories={categories} items={items} canOrder={false} onAddItem={onAddItem} />
     )
-    expect(screen.queryByRole("button", { name: /add/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Menu.add" })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Scan QR" })).toBeEnabled()
+
+    await userEvent.click(screen.getByRole("button", { name: "Menu.orderNow" }))
+    expect(screen.getByRole("dialog")).toHaveTextContent("Preview")
+    await userEvent.click(screen.getByRole("button", { name: "Menu.scanAndOrder" }))
+    expect(screen.getByText("QR scanner")).toBeInTheDocument()
     expect(onAddItem).not.toHaveBeenCalled()
+  })
+
+  it("opens the preview when the card itself is tapped", async () => {
+    render(<MenuBrowser categories={categories} items={items} canOrder={false} />)
+    await userEvent.click(screen.getByRole("button", { name: "Cà phê sữa" }))
+    expect(screen.getByRole("dialog")).toHaveTextContent("Preview")
   })
 })
 

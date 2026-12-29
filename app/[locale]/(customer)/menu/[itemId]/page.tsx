@@ -4,6 +4,7 @@ import { ProductDetail } from "@/components/customer/product-detail"
 import { resolvePhadinMenuItemById } from "@/lib/phadin-menu-catalog"
 import { createClient } from "@/lib/supabase/server"
 import { getMenuItemById } from "@/lib/supabase/menu-data"
+import { getPublicMenuData } from "@/lib/supabase/menu-data-cached"
 
 export default async function ProductDetailPage({
   params,
@@ -11,9 +12,12 @@ export default async function ProductDetailPage({
   params: Promise<{ itemId: string }>
 }) {
   const { itemId } = await params
-  const supabase = await createClient()
-  const dbItem = await getMenuItemById(supabase, itemId).catch(() => null)
-  const item = resolvePhadinMenuItemById(itemId, dbItem)
+  // Cached public catalog first (same 20s cache as /menu); the per-item DB
+  // query only runs for an id the cached catalog doesn't know yet.
+  const cached = (await getPublicMenuData().catch(() => null))?.items.find((i) => i.id === itemId)
+  const item =
+    cached ??
+    resolvePhadinMenuItemById(itemId, await getMenuItemById(await createClient(), itemId).catch(() => null))
   if (!item) notFound()
 
   const t = await getTranslations("Customer")
