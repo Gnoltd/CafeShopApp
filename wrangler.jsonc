@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "order",
+  "name": "app",
   "main": "worker.ts",
   "workers_dev": true,
   "compatibility_date": "2026-12-17",
@@ -20,7 +20,7 @@
     {
       // Self-reference service binding; must match top-level Worker name.
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "order"
+      "service": "app"
     }
   ],
   "d1_databases": [
