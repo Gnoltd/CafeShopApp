@@ -42,6 +42,7 @@ export type TableSettlementActions = {
   ) => Promise<void>
   settleTableCash: (tableId: string) => Promise<void>
   settleOrder: (order: SettleableOrder, method?: RealPaymentMethod) => Promise<void>
+  settleOrders: (orders: SettleableOrder[], method?: RealPaymentMethod) => Promise<void>
 }
 
 /**
@@ -64,6 +65,17 @@ export function createTableSettlementActions(
     },
     async settleOrder(order, method = "cash") {
       await port.settleOrder(order, method)
+      await onSettled?.()
+    },
+    async settleOrders(orders, method = "cash") {
+      if (orders.length === 0) return
+      if (port.settleOrders) {
+        await port.settleOrders(orders, method)
+      } else {
+        for (const order of orders) {
+          await port.settleOrder(order, method)
+        }
+      }
       await onSettled?.()
     },
   }

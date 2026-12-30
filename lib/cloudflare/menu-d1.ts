@@ -106,7 +106,9 @@ export async function getD1ModifierGroups(db: D1Database): Promise<MenuModifierG
       .prepare("SELECT id, name_vi, name_en, is_required, max_selections FROM modifier_groups ORDER BY name_en ASC")
       .all<D1ModifierGroupRow>(),
     db
-      .prepare("SELECT id, modifier_group_id, name_vi, name_en, price_delta FROM modifiers ORDER BY name_en ASC")
+      .prepare(
+        "SELECT id, modifier_group_id, name_vi, name_en, price_delta FROM modifiers ORDER BY sort_order ASC, name_en ASC"
+      )
       .all<D1ModifierRow>(),
   ])
 
@@ -351,38 +353,76 @@ export async function deleteD1MenuItem(db: D1Database, id: string): Promise<void
   await db.prepare("DELETE FROM menu_items WHERE id = ?").bind(id).run()
 }
 
+function normalizeModifierOptions(
+  input: ModifierGroupInput
+): { id?: string; nameVi: string; nameEn: string; priceDelta: number }[] {
+  if (input.options && input.options.length > 0) {
+    const cleaned = input.options.map((opt) => ({
+      id: opt.id?.trim() || undefined,
+      nameVi: opt.nameVi.trim(),
+      nameEn: opt.nameEn.trim(),
+      priceDelta: Math.round(opt.priceDelta),
+    }))
+    if (
+      cleaned.some(
+        (opt) => !opt.nameVi || !opt.nameEn || !Number.isFinite(opt.priceDelta) || opt.priceDelta < 0
+      )
+    ) {
+      throw new D1MenuError("invalid_input", "Each modifier option needs valid names and price.", 400)
+    }
+    return cleaned
+  }
+
+  const nameVi = input.nameVi.trim()
+  const nameEn = input.nameEn.trim()
+  const priceDelta = Math.round(input.priceDelta ?? 0)
+  if (!Number.isFinite(priceDelta) || priceDelta < 0) {
+    throw new D1MenuError("invalid_input", "Valid modifier price is required.", 400)
+  }
+  return [{ nameVi, nameEn, priceDelta }]
+}
+
 export async function createD1ModifierGroup(
   db: D1Database,
   input: ModifierGroupInput
 ): Promise<MenuModifierGroup> {
   const nameVi = input.nameVi.trim()
   const nameEn = input.nameEn.trim()
-  if (!nameVi || !nameEn || !Number.isFinite(input.priceDelta)) {
+  if (!nameVi || !nameEn) {
     throw new D1MenuError("invalid_input", "Valid modifier group fields are required.", 400)
   }
+  const normalizedOptions = normalizeModifierOptions(input)
   const groupId = crypto.randomUUID()
-  const modId = crypto.randomUUID()
-  const priceDelta = Math.round(input.priceDelta)
+  const isRequired = input.required ? 1 : 0
+
+  const createdOptions = normalizedOptions.map((opt) => ({
+    id: crypto.randomUUID(),
+    nameVi: opt.nameVi,
+    nameEn: opt.nameEn,
+    priceDelta: opt.priceDelta,
+  }))
 
   await db.batch([
     db
       .prepare(
-        "INSERT INTO modifier_groups (id, name_vi, name_en, is_required, max_selections) VALUES (?, ?, ?, 0, 1)"
+        "INSERT INTO modifier_groups (id, name_vi, name_en, is_required, max_selections) VALUES (?, ?, ?, ?, 1)"
       )
-      .bind(groupId, nameVi, nameEn),
-    db
-      .prepare(
-        "INSERT INTO modifiers (id, modifier_group_id, name_vi, name_en, price_delta) VALUES (?, ?, ?, ?, ?)"
-      )
-      .bind(modId, groupId, nameVi, nameEn, priceDelta),
+      .bind(groupId, nameVi, nameEn, isRequired),
+    ...createdOptions.map((opt, index) =>
+      db
+        .prepare(
+          "INSERT INTO modifiers (id, modifier_group_id, name_vi, name_en, price_delta, sort_order) VALUES (?, ?, ?, ?, ?, ?)"
+        )
+        .bind(opt.id, groupId, opt.nameVi, opt.nameEn, opt.priceDelta, index)
+    ),
   ])
 
   return {
     id: groupId,
     nameVi,
     nameEn,
-    required: false,
-    options: [{ id: modId, nameVi, nameEn, priceDelta }],
+    required: isRequired === 1,
+    options: createdOptions,
   }
 }
 
@@ -393,15 +433,110 @@ export async function updateD1ModifierGroup(
 ): Promise<MenuModifierGroup> {
   const nameVi = input.nameVi.trim()
   const nameEn = input.nameEn.trim()
-  if (!nameVi || !nameEn || !Number.isFinite(input.priceDelta)) {
+  if (!nameVi || !nameEn) {
     throw new D1MenuError("invalid_input", "Valid modifier group fields are required.", 400)
   }
-  const priceDelta = Math.round(input.priceDelta)
+
+  const existingGroup = await db
+    .prepare("SELECT id, is_required FROM modifier_groups WHERE id = ?")
+    .bind(groupId)
+    .first<{ id: string; is_required: number }>()
+  if (!existingGroup) {
+    throw new D1MenuError("not_found", "Modifier group not found.", 404)
+  }
+
+  const isRequired = input.required !== undefined ? (input.required ? 1 : 0) : existingGroup.is_required
+
+  if (input.options && input.options.length > 0) {
+    const normalizedOptions = normalizeModifierOptions(input)
+    const existingModsRes = await db
+      .prepare("SELECT id FROM modifiers WHERE modifier_group_id = ?")
+      .bind(groupId)
+      .all<{ id: string }>()
+    const existingIds = new Set((existingModsRes.results ?? []).map((r) => r.id))
+    const keptIds = new Set<string>()
+
+    const statements: D1PreparedStatement[] = [
+      db
+        .prepare("UPDATE modifier_groups SET name_vi = ?, name_en = ?, is_required = ? WHERE id = ?")
+        .bind(nameVi, nameEn, isRequired, groupId),
+    ]
+
+    for (let index = 0; index < normalizedOptions.length; index++) {
+      const opt = normalizedOptions[index]!
+      if (opt.id && existingIds.has(opt.id)) {
+        keptIds.add(opt.id)
+        statements.push(
+          db
+            .prepare(
+              "UPDATE modifiers SET name_vi = ?, name_en = ?, price_delta = ?, sort_order = ? WHERE id = ? AND modifier_group_id = ?"
+            )
+            .bind(opt.nameVi, opt.nameEn, opt.priceDelta, index, opt.id, groupId)
+        )
+      } else {
+        statements.push(
+          db
+            .prepare(
+              "INSERT INTO modifiers (id, modifier_group_id, name_vi, name_en, price_delta, sort_order) VALUES (?, ?, ?, ?, ?, ?)"
+            )
+            .bind(crypto.randomUUID(), groupId, opt.nameVi, opt.nameEn, opt.priceDelta, index)
+        )
+      }
+    }
+
+    const removedIds = Array.from(existingIds).filter((id) => !keptIds.has(id))
+    if (removedIds.length > 0) {
+      const placeholders = removedIds.map(() => "?").join(", ")
+      const inUse = await db
+        .prepare(`SELECT modifier_id FROM order_item_modifiers WHERE modifier_id IN (${placeholders}) LIMIT 1`)
+        .bind(...removedIds)
+        .first<{ modifier_id: string }>()
+      if (inUse) {
+        throw new D1MenuError(
+          "modifier_in_use",
+          "Cannot remove an option that is already referenced by existing orders.",
+          409
+        )
+      }
+      statements.push(
+        db
+          .prepare(`DELETE FROM modifiers WHERE modifier_group_id = ? AND id IN (${placeholders})`)
+          .bind(groupId, ...removedIds)
+      )
+    }
+
+    await db.batch(statements)
+
+    const updatedModsRes = await db
+      .prepare(
+        "SELECT id, name_vi, name_en, price_delta FROM modifiers WHERE modifier_group_id = ? ORDER BY sort_order ASC, name_en ASC"
+      )
+      .bind(groupId)
+      .all<Omit<D1ModifierRow, "modifier_group_id">>()
+
+    return {
+      id: groupId,
+      nameVi,
+      nameEn,
+      required: isRequired === 1,
+      options: (updatedModsRes.results ?? []).map((m) => ({
+        id: m.id,
+        nameVi: m.name_vi,
+        nameEn: m.name_en,
+        priceDelta: m.price_delta,
+      })),
+    }
+  }
+
+  const priceDelta = Math.round(input.priceDelta ?? 0)
+  if (!Number.isFinite(priceDelta) || priceDelta < 0) {
+    throw new D1MenuError("invalid_input", "Valid modifier group fields are required.", 400)
+  }
 
   await db.batch([
     db
-      .prepare("UPDATE modifier_groups SET name_vi = ?, name_en = ? WHERE id = ?")
-      .bind(nameVi, nameEn, groupId),
+      .prepare("UPDATE modifier_groups SET name_vi = ?, name_en = ?, is_required = ? WHERE id = ?")
+      .bind(nameVi, nameEn, isRequired, groupId),
     db
       .prepare("UPDATE modifiers SET name_vi = ?, name_en = ?, price_delta = ? WHERE modifier_group_id = ?")
       .bind(nameVi, nameEn, priceDelta, groupId),
@@ -416,7 +551,7 @@ export async function updateD1ModifierGroup(
     id: groupId,
     nameVi,
     nameEn,
-    required: false,
+    required: isRequired === 1,
     options: modifier
       ? [{ id: modifier.id, nameVi: modifier.name_vi, nameEn: modifier.name_en, priceDelta: modifier.price_delta }]
       : [],

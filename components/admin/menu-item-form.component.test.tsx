@@ -167,4 +167,102 @@ describe("MenuItemForm (Seam 4: real validateMenuItemImageFile + injected MenuPo
     expect(screen.getByRole("button", { name: "AdminMenu.save" })).toBeEnabled()
     expect(onSave).not.toHaveBeenCalled()
   })
+
+  it("lets admins toggle multi-option groups (e.g. Sweetness) per item alongside single-option extras", async () => {
+    const port = createFormPort({
+      getModifierGroups: vi.fn(async () => [
+        {
+          id: "grp-sweet",
+          nameVi: "Độ Ngọt",
+          nameEn: "Sweetness",
+          required: false,
+          options: [
+            { id: "opt-100", nameVi: "100% Đường", nameEn: "100% Sugar", priceDelta: 0 },
+            { id: "opt-50", nameVi: "50% Đường", nameEn: "50% Sugar", priceDelta: 0 },
+          ],
+        },
+        {
+          id: "grp-shot",
+          nameVi: "Thêm Shot",
+          nameEn: "Extra Shot",
+          required: false,
+          options: [{ id: "opt-shot", nameVi: "Thêm Shot", nameEn: "Extra Shot", priceDelta: 15000 }],
+        },
+      ]),
+    })
+    const onSave = vi.fn().mockResolvedValue(undefined)
+
+    render(<MenuItemForm categories={CATEGORIES} onCancel={vi.fn()} onSave={onSave} port={port} />)
+    await waitFor(() => expect(screen.getByText("Độ Ngọt / Sweetness")).toBeInTheDocument())
+
+    fillRequiredFields()
+    const checkboxes = screen.getAllByRole("checkbox")
+    fireEvent.click(checkboxes[0])
+    fireEvent.click(checkboxes[1])
+    fireEvent.click(screen.getByRole("button", { name: "AdminMenu.save" }))
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ nameVi: "Cà Phê Đen" }),
+        ["grp-sweet", "grp-shot"],
+        []
+      )
+    })
+  })
+
+  it("lets admins edit options inside a multi-option group inline via port.updateModifierGroup", async () => {
+    const updateModifierGroup = vi.fn(async (id, input) => ({
+      id,
+      nameVi: input.nameVi,
+      nameEn: input.nameEn,
+      required: false,
+      options: (input.options ?? []).map((o: { id?: string; nameVi: string; nameEn: string; priceDelta: number }, i: number) => ({
+        id: o.id ?? `new-${i}`,
+        nameVi: o.nameVi,
+        nameEn: o.nameEn,
+        priceDelta: o.priceDelta,
+      })),
+    }))
+    const port = createFormPort({
+      getModifierGroups: vi.fn(async () => [
+        {
+          id: "grp-sweet",
+          nameVi: "Độ Ngọt",
+          nameEn: "Sweetness",
+          required: false,
+          options: [
+            { id: "opt-100", nameVi: "100% Đường", nameEn: "100% Sugar", priceDelta: 0 },
+            { id: "opt-50", nameVi: "50% Đường", nameEn: "50% Sugar", priceDelta: 0 },
+          ],
+        },
+      ]),
+      updateModifierGroup,
+    })
+
+    render(<MenuItemForm categories={CATEGORIES} onCancel={vi.fn()} onSave={vi.fn()} port={port} />)
+    await waitFor(() => expect(screen.getByText("Độ Ngọt / Sweetness")).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole("button", { name: "AdminMenu.editOptionGroup" }))
+    fireEvent.click(screen.getByRole("button", { name: "AdminMenu.addOptionRow" }))
+
+    const viOptionInputs = screen.getAllByPlaceholderText("AdminMenu.optionNameViPlaceholder")
+    const enOptionInputs = screen.getAllByPlaceholderText("AdminMenu.optionNameEnPlaceholder")
+    fireEvent.change(viOptionInputs[2], { target: { value: "0% Đường" } })
+    fireEvent.change(enOptionInputs[2], { target: { value: "No Sugar" } })
+
+    fireEvent.click(screen.getByRole("button", { name: "AdminMenu.saveExtra" }))
+
+    await waitFor(() => {
+      expect(updateModifierGroup).toHaveBeenCalledWith("grp-sweet", {
+        nameVi: "Độ Ngọt",
+        nameEn: "Sweetness",
+        required: false,
+        options: [
+          { id: "opt-100", nameVi: "100% Đường", nameEn: "100% Sugar", priceDelta: 0 },
+          { id: "opt-50", nameVi: "50% Đường", nameEn: "50% Sugar", priceDelta: 0 },
+          { id: undefined, nameVi: "0% Đường", nameEn: "No Sugar", priceDelta: 0 },
+        ],
+      })
+    })
+  })
 })

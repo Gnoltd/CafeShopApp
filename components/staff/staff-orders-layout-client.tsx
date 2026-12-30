@@ -5,12 +5,13 @@ import { cn } from "@/lib/utils"
 import { Link, usePathname } from "@/i18n/navigation"
 import { getOperationsNavItems } from "@/lib/roles"
 import { useHeaderActionsClearance } from "@/hooks/useHeaderActionsClearance"
-import { BookOpen, Coffee, LayoutGrid, ReceiptText, Settings, Users, type LucideIcon } from "lucide-react"
+import { BookOpen, Coffee, LayoutGrid, ReceiptText, Settings, Users, type LucideIcon, ChartColumn } from "lucide-react"
 
 const NAV_ICONS: Record<string, LucideIcon> = {
   "/staff/orders": ReceiptText,
   "/staff/tables": LayoutGrid,
   "/admin/menu": BookOpen,
+  "/admin/revenue": ChartColumn,
   "/admin/staff": Users,
   "/admin/settings": Settings,
 }

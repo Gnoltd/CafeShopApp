@@ -108,10 +108,11 @@ describe("navigation policy filters", () => {
   it("filters admin nav items strictly by role", () => {
     expect(getAdminNavItems("admin").map((i) => i.href)).toEqual([
       "/admin/menu",
+      "/admin/revenue",
       "/admin/staff",
       "/admin/settings",
     ])
-    expect(getAdminNavItems("manager").map((i) => i.href)).toEqual(["/admin/menu"])
+    expect(getAdminNavItems("manager").map((i) => i.href)).toEqual(["/admin/menu", "/admin/revenue"])
     expect(getAdminNavItems("staff")).toEqual([])
     expect(getAdminNavItems(null)).toEqual([])
   })
@@ -129,11 +130,13 @@ describe("navigation policy filters", () => {
       "/staff/orders",
       "/staff/tables",
       "/admin/menu",
+      "/admin/revenue",
     ])
     expect(getOperationsNavItems("admin").map((i) => i.href)).toEqual([
       "/staff/orders",
       "/staff/tables",
       "/admin/menu",
+      "/admin/revenue",
       "/admin/staff",
       "/admin/settings",
     ])

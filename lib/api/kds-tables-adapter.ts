@@ -2,6 +2,7 @@ import type {
   KdsOrderRow,
   KdsPreparationPort,
   OrderItemStatus,
+  RevenuePort,
   SettleableOrder,
   TableSettlementPort,
 } from "@/lib/supabase/order-kds"
@@ -63,6 +64,15 @@ export function createApiKdsPreparationAdapter(): KdsPreparationPort {
       )
     },
 
+    async confirmOrder(orderId: string): Promise<void> {
+      await readJson<{ ok: boolean }>(
+        await fetch(`/api/staff/kds/orders/${encodeURIComponent(orderId)}/confirm`, {
+          method: "POST",
+          credentials: "same-origin",
+        })
+      )
+    },
+
     async recallLastCompletedOrder(): Promise<void> {
       await readJson<{ ok: boolean }>(
         await fetch("/api/staff/kds/recall", {
@@ -109,10 +119,6 @@ export function createApiTableSettlementAdapter(): TableSettlementPort {
     },
 
     async settleOrder(order: SettleableOrder, method: RealPaymentMethod = "cash"): Promise<void> {
-      if (order.orderType === "dine-in" && order.status === "served" && order.tableId) {
-        await this.settleTable(order.tableId, method)
-        return
-      }
       await readJson<{ ok: boolean }>(
         await fetch(`/api/staff/kds/orders/${encodeURIComponent(order.id)}/settle`, {
           method: "POST",
@@ -121,6 +127,39 @@ export function createApiTableSettlementAdapter(): TableSettlementPort {
           body: JSON.stringify({ status: order.status, method }),
         })
       )
+    },
+
+    async settleOrders(orders: SettleableOrder[], method: RealPaymentMethod = "cash"): Promise<void> {
+      if (orders.length === 0) return
+      if (orders.length === 1) {
+        await this.settleOrder(orders[0]!, method)
+        return
+      }
+      const [primary, ...rest] = orders
+      await readJson<{ ok: boolean }>(
+        await fetch(`/api/staff/kds/orders/${encodeURIComponent(primary!.id)}/settle`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            status: "served",
+            method,
+            mergeOrderIds: rest.map((o) => o.id),
+          }),
+        })
+      )
+    },
+  }
+}
+
+export function createApiRevenueAdapter(): RevenuePort {
+  return {
+    async getPaidOrders(fromIso: string, toIso: string): Promise<KdsOrderRow[]> {
+      const params = new URLSearchParams({ from: fromIso, to: toIso })
+      const data = await readJson<{ orders: KdsOrderRow[] }>(
+        await fetch(`/api/admin/revenue?${params.toString()}`, { credentials: "same-origin" })
+      )
+      return data.orders
     },
   }
 }

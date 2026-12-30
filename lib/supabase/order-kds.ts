@@ -31,6 +31,7 @@ export type KdsOrderRow = {
   paymentStatus: string
   paymentMethod: RealPaymentMethod | null
   createdAt: number
+  paidAt?: number
   items: KdsOrderItemRow[]
   total: number
 }
@@ -45,6 +46,7 @@ function mapKdsRow(row: OrderRow): KdsOrderRow {
     paymentStatus: row.payment_status,
     paymentMethod: row.payment_method,
     createdAt: new Date(row.created_at).getTime(),
+    paidAt: row.paid_at ? new Date(row.paid_at).getTime() : undefined,
     items: row.order_items.map((oi) => ({
       id: oi.id,
       nameVi: oi.menu_items.name_vi,
@@ -147,6 +149,34 @@ export async function confirmTablePayment(
   return data as number
 }
 
+// Per-order settlement for KDS ("Sẵn sàng" -> QR / Tiền mặt). Marks only this
+// single ticket paid with the chosen method so sibling rounds on the same table
+// can be settled independently with different payment methods.
+export async function confirmOrderPayment(
+  supabase: SupabaseClient,
+  orderId: string,
+  method: RealPaymentMethod
+): Promise<number> {
+  const { data, error } = await supabase.rpc("confirm_order_payment", { p_order_id: orderId, p_method: method })
+  if (error) throw error
+  return data as number
+}
+
+// Consolidates multiple served unpaid rounds from the same table into one
+// primary order and marks it paid with the chosen method.
+export async function confirmConsolidatedOrderPayment(
+  supabase: SupabaseClient,
+  orderIds: string[],
+  method: RealPaymentMethod
+): Promise<string> {
+  const { data, error } = await supabase.rpc("confirm_consolidated_order_payment", {
+    p_order_ids: orderIds,
+    p_method: method,
+  })
+  if (error) throw error
+  return data as string
+}
+
 // Undo a mistaken "Đã Giao Khách" tap. recall_last_completed_order (migration
 // 0087) reverts the single most recent completed+paid pickup order (within a
 // 15-minute window) back to "ready" -- never straight to "served", since that
@@ -171,6 +201,12 @@ export interface KdsPreparationPort {
   updateItemStatus: (itemId: string, newStatus: OrderItemStatus) => Promise<void>
   markOrdersServed: (orderIds: string[]) => Promise<void>
   recallLastCompletedOrder: () => Promise<void>
+  /**
+   * Staff accepts a new ticket ("Mới" -> "Đang pha"). Optional so adapters
+   * that have not implemented it yet still type-check; the hook surfaces a
+   * clear error when it is missing.
+   */
+  confirmOrder?: (orderId: string) => Promise<void>
   subscribe?: (handlers: {
     onChange: () => void
     onConnectionChange?: (connected: boolean) => void
@@ -187,7 +223,36 @@ export function createSupabaseKdsPreparationAdapter(supabase: SupabaseClient): K
     updateItemStatus: (itemId, newStatus) => advanceOrderItemStatus(supabase, itemId, newStatus),
     markOrdersServed: (orderIds) => markOrderItemsServed(supabase, orderIds),
     recallLastCompletedOrder: () => recallLastCompletedOrder(supabase),
+    confirmOrder: (orderId) => confirmKitchenOrder(supabase, orderId),
   }
+}
+
+/** "Mới" -> "Đang pha": only a still-new (paid) order moves; items stay "preparing". */
+export async function confirmKitchenOrder(supabase: SupabaseClient, orderId: string): Promise<void> {
+  const { error } = await supabase.from("orders").update({ status: "preparing" }).eq("id", orderId).eq("status", "paid")
+  if (error) throw error
+}
+
+/** Paid orders settled in [fromIso, toIso) for the admin revenue report. */
+export async function getPaidOrders(supabase: SupabaseClient, fromIso: string, toIso: string): Promise<KdsOrderRow[]> {
+  const { data, error } = await supabase
+    .from("orders")
+    .select(ORDER_SELECT)
+    .eq("payment_status", "paid")
+    .gte("paid_at", fromIso)
+    .lt("paid_at", toIso)
+    .order("paid_at", { ascending: false })
+  if (error) throw error
+  return ((data ?? []) as unknown as OrderRow[]).map(mapKdsRow)
+}
+
+/** Port for the admin revenue report (/admin/revenue). */
+export interface RevenuePort {
+  getPaidOrders: (fromIso: string, toIso: string) => Promise<KdsOrderRow[]>
+}
+
+export function createSupabaseRevenueAdapter(supabase: SupabaseClient): RevenuePort {
+  return { getPaidOrders: (fromIso, toIso) => getPaidOrders(supabase, fromIso, toIso) }
 }
 
 export type SettleableOrder = Pick<KdsOrderRow, "id" | "orderType" | "status" | "tableId">
@@ -200,6 +265,8 @@ export interface TableSettlementPort {
   serveOrders: (orderIds: string[]) => Promise<void>
   settleTable: (tableId: string, method?: RealPaymentMethod) => Promise<number>
   settleOrder: (order: SettleableOrder, method?: RealPaymentMethod) => Promise<void>
+  /** Consolidates & settles multiple served unpaid orders from the same table into one paid order. */
+  settleOrders?: (orders: SettleableOrder[], method?: RealPaymentMethod) => Promise<void>
 }
 
 /**
@@ -210,8 +277,8 @@ export function createSupabaseTableSettlementAdapter(supabase: SupabaseClient): 
     serveOrders: (orderIds) => markOrderItemsServed(supabase, orderIds),
     settleTable: (tableId, method = "cash") => confirmTablePayment(supabase, tableId, method),
     async settleOrder(order, method = "cash") {
-      if (order.orderType === "dine-in" && order.status === "served" && order.tableId) {
-        await confirmTablePayment(supabase, order.tableId, method)
+      if (order.orderType === "dine-in" && order.status === "served") {
+        await confirmOrderPayment(supabase, order.id, method)
         return
       }
       if (order.status === "served") {
@@ -219,6 +286,18 @@ export function createSupabaseTableSettlementAdapter(supabase: SupabaseClient): 
         return
       }
       await confirmCashPayment(supabase, order.id)
+    },
+    async settleOrders(orders, method = "cash") {
+      if (orders.length === 0) return
+      if (orders.length === 1) {
+        await this.settleOrder(orders[0]!, method)
+        return
+      }
+      await confirmConsolidatedOrderPayment(
+        supabase,
+        orders.map((o) => o.id),
+        method
+      )
     },
   }
 }

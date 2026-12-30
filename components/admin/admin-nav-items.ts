@@ -1,4 +1,4 @@
-import { UtensilsCrossed, Users, Settings, ArrowLeft, type LucideIcon } from "lucide-react"
+import { UtensilsCrossed, Users, Settings, ArrowLeft, ChartColumn, type LucideIcon } from "lucide-react"
 import {
   ADMIN_NAV_ITEMS as ADMIN_NAV_ROUTES,
   ADMIN_EXTERNAL_NAV_ITEMS as ADMIN_EXTERNAL_NAV_ROUTES,
@@ -11,6 +11,7 @@ type AdminExternalNavHref = (typeof ADMIN_EXTERNAL_NAV_ROUTES)[number]["href"]
 
 const ADMIN_NAV_ICONS: Record<AdminNavHref, LucideIcon> = {
   "/admin/menu": UtensilsCrossed,
+  "/admin/revenue": ChartColumn,
   "/admin/staff": Users,
   "/admin/settings": Settings,
 }

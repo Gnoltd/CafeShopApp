@@ -85,7 +85,7 @@ describe("AdminSidebar & AdminMobileHeader role-filtered navigation", () => {
     render(<AdminSidebar open={false} onClose={vi.fn()} role="admin" />)
 
     const hrefs = screen.getAllByRole("link").map((el) => el.getAttribute("href"))
-    expect(hrefs).toEqual(["/", "/admin/menu", "/admin/staff", "/admin/settings", "/staff/orders"])
+    expect(hrefs).toEqual(["/", "/admin/menu", "/admin/revenue", "/admin/staff", "/admin/settings", "/staff/orders"])
   })
 
   it("resolves mobile header title only for routes permitted to the current role", () => {
@@ -126,6 +126,7 @@ describe("StaffOrdersLayoutClient operations tab switcher", () => {
       "/staff/orders",
       "/staff/tables",
       "/admin/menu",
+      "/admin/revenue",
     ])
 
     rerender(
@@ -137,6 +138,7 @@ describe("StaffOrdersLayoutClient operations tab switcher", () => {
       "/staff/orders",
       "/staff/tables",
       "/admin/menu",
+      "/admin/revenue",
       "/admin/staff",
       "/admin/settings",
     ])

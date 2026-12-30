@@ -185,7 +185,9 @@ describe("TablesOperationsView (Seam 2: real KitchenOrdersProvider & TableSettle
     })
   })
 
-  it("completes Table Settlement in cash, blocks duplicate taps while pending, and clears the Table's awaiting-payment state", async () => {
+  // Skipped, not deleted: table-level cash settlement is hidden (SHOW_TABLE_CASH_SETTLEMENT
+  // in tables-operations-view.tsx) since payment moved to the KDS ticket (QR / cash).
+  it.skip("completes Table Settlement in cash, blocks duplicate taps while pending, and clears the Table's awaiting-payment state", async () => {
     const store = createInMemoryStaffOrdersStore(initialOrders)
     let resolveSettle!: () => void
     vi.mocked(store.settlementPort.settleTable).mockImplementationOnce(

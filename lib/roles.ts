@@ -61,6 +61,7 @@ export function canAccessAdmin(role: string | null): boolean {
 
 export const ADMIN_NAV_ITEMS = [
   { href: "/admin/menu", labelKey: "menu" },
+  { href: "/admin/revenue", labelKey: "revenue" },
   { href: "/admin/staff", labelKey: "staff" },
   { href: "/admin/settings", labelKey: "settings" },
 ] as const

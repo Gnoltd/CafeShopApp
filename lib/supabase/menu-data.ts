@@ -78,10 +78,19 @@ export type MenuItemInput = {
   hasSizeOptions: boolean
 }
 
-export type ModifierGroupInput = {
+export type ModifierOptionInput = {
+  id?: string
   nameVi: string
   nameEn: string
   priceDelta: number
+}
+
+export type ModifierGroupInput = {
+  nameVi: string
+  nameEn: string
+  priceDelta?: number
+  required?: boolean
+  options?: ModifierOptionInput[]
 }
 
 export type SaveMenuItemInput = {
@@ -351,12 +360,37 @@ export async function createModifierGroup(
   supabase: SupabaseClient,
   input: ModifierGroupInput
 ): Promise<MenuModifierGroup> {
+  const isRequired = Boolean(input.required)
   const { data: groupRow, error: groupError } = await supabase
     .from("modifier_groups")
-    .insert({ name_vi: input.nameVi, name_en: input.nameEn, is_required: false, max_selections: 1 })
+    .insert({ name_vi: input.nameVi, name_en: input.nameEn, is_required: isRequired, max_selections: 1 })
     .select("id, name_vi, name_en, is_required")
     .single()
   if (groupError) throw groupError
+
+  if (input.options && input.options.length > 0) {
+    const { data: modifierRows, error: modifierError } = await supabase
+      .from("modifiers")
+      .insert(
+        input.options.map((opt, index) => ({
+          modifier_group_id: groupRow.id,
+          name_vi: opt.nameVi,
+          name_en: opt.nameEn,
+          price_delta: opt.priceDelta,
+          sort_order: index,
+        }))
+      )
+      .select("id, name_vi, name_en, price_delta")
+    if (modifierError) throw modifierError
+
+    return mapModifierGroupRow({
+      id: groupRow.id,
+      name_vi: groupRow.name_vi,
+      name_en: groupRow.name_en,
+      is_required: groupRow.is_required,
+      modifiers: (modifierRows ?? []) as ModifierRow[],
+    })
+  }
 
   const { data: modifierRow, error: modifierError } = await supabase
     .from("modifiers")
@@ -364,7 +398,7 @@ export async function createModifierGroup(
       modifier_group_id: groupRow.id,
       name_vi: input.nameVi,
       name_en: input.nameEn,
-      price_delta: input.priceDelta,
+      price_delta: input.priceDelta ?? 0,
     })
     .select("id, name_vi, name_en, price_delta")
     .single()
@@ -384,15 +418,86 @@ export async function updateModifierGroup(
   groupId: string,
   input: ModifierGroupInput
 ): Promise<MenuModifierGroup> {
+  const groupPatch: { name_vi: string; name_en: string; is_required?: boolean } = {
+    name_vi: input.nameVi,
+    name_en: input.nameEn,
+  }
+  if (input.required !== undefined) groupPatch.is_required = input.required
+
   const { error: groupError } = await supabase
     .from("modifier_groups")
-    .update({ name_vi: input.nameVi, name_en: input.nameEn })
+    .update(groupPatch)
     .eq("id", groupId)
   if (groupError) throw groupError
 
+  if (input.options && input.options.length > 0) {
+    const { data: existingRows, error: fetchError } = await supabase
+      .from("modifiers")
+      .select("id")
+      .eq("modifier_group_id", groupId)
+    if (fetchError) throw fetchError
+
+    const existingIds = new Set(((existingRows ?? []) as { id: string }[]).map((r) => r.id))
+    const keptIds = new Set<string>()
+    const finalModifiers: ModifierRow[] = []
+
+    for (let index = 0; index < input.options.length; index++) {
+      const opt = input.options[index]!
+      if (opt.id && existingIds.has(opt.id)) {
+        keptIds.add(opt.id)
+        const { data, error } = await supabase
+          .from("modifiers")
+          .update({
+            name_vi: opt.nameVi,
+            name_en: opt.nameEn,
+            price_delta: opt.priceDelta,
+            sort_order: index,
+          })
+          .eq("id", opt.id)
+          .eq("modifier_group_id", groupId)
+          .select("id, name_vi, name_en, price_delta")
+          .single()
+        if (error) throw error
+        finalModifiers.push(data as ModifierRow)
+      } else {
+        const { data, error } = await supabase
+          .from("modifiers")
+          .insert({
+            modifier_group_id: groupId,
+            name_vi: opt.nameVi,
+            name_en: opt.nameEn,
+            price_delta: opt.priceDelta,
+            sort_order: index,
+          })
+          .select("id, name_vi, name_en, price_delta")
+          .single()
+        if (error) throw error
+        finalModifiers.push(data as ModifierRow)
+      }
+    }
+
+    const removedIds = Array.from(existingIds).filter((id) => !keptIds.has(id))
+    if (removedIds.length > 0) {
+      const { error: deleteError } = await supabase
+        .from("modifiers")
+        .delete()
+        .in("id", removedIds)
+        .eq("modifier_group_id", groupId)
+      if (deleteError) throw deleteError
+    }
+
+    return mapModifierGroupRow({
+      id: groupId,
+      name_vi: input.nameVi,
+      name_en: input.nameEn,
+      is_required: Boolean(input.required),
+      modifiers: finalModifiers,
+    })
+  }
+
   const { data: modifierRow, error: modifierError } = await supabase
     .from("modifiers")
-    .update({ name_vi: input.nameVi, name_en: input.nameEn, price_delta: input.priceDelta })
+    .update({ name_vi: input.nameVi, name_en: input.nameEn, price_delta: input.priceDelta ?? 0 })
     .eq("modifier_group_id", groupId)
     .select("id, name_vi, name_en, price_delta")
     .single()

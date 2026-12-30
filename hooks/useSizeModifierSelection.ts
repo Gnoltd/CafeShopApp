@@ -12,6 +12,8 @@ export type SizeModifierSelectionState = {
   setSelectedSizeId: (id: string) => void
   selectedModifiers: Record<string, string>
   toggleModifier: (group: MenuModifierGroup, optionId: string) => void
+  note: string
+  setNote: (next: string) => void
   selectedSize: MenuItemSize | undefined
   selectedOptions: SelectedModifierOption[]
   selection: MenuItemSelection
@@ -19,6 +21,8 @@ export type SizeModifierSelectionState = {
   extraGroups: MenuModifierGroup[]
   otherGroups: MenuModifierGroup[]
 }
+
+export const MENU_ITEM_NOTE_MAX_LENGTH = 300
 
 /**
  * Size/modifier selection state shared by item configuration surfaces
@@ -41,6 +45,11 @@ export function useSizeModifierSelection(item: MenuItem): SizeModifierSelectionS
     })
     return defaults
   })
+  const [note, setNoteState] = useState("")
+
+  function setNote(next: string) {
+    setNoteState(next.slice(0, MENU_ITEM_NOTE_MAX_LENGTH))
+  }
 
   function toggleModifier(group: MenuModifierGroup, optionId: string) {
     setSelectedModifiers((prev) => {
@@ -65,10 +74,12 @@ export function useSizeModifierSelection(item: MenuItem): SizeModifierSelectionS
   const price = item.basePrice + sizeDelta + modifierDelta
   const extraGroups = item.modifierGroups.filter((g) => g.options.length === 1)
   const otherGroups = item.modifierGroups.filter((g) => g.options.length > 1)
+  const normalizedNote = note.trim() ? note.trim().slice(0, MENU_ITEM_NOTE_MAX_LENGTH) : null
   const selection: MenuItemSelection = {
     menuItemId: item.id,
     sizeId: selectedSize?.id ?? null,
     modifierIds: selectedOptions.map(({ option }) => option.id),
+    ...(normalizedNote ? { note: normalizedNote } : {}),
   }
 
   return {
@@ -76,6 +87,8 @@ export function useSizeModifierSelection(item: MenuItem): SizeModifierSelectionS
     setSelectedSizeId,
     selectedModifiers,
     toggleModifier,
+    note,
+    setNote,
     selectedSize,
     selectedOptions,
     selection,

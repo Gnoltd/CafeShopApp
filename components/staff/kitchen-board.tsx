@@ -2,13 +2,13 @@
 
 import { useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
-import { Check, Coffee, CornerUpLeft, MessageSquareQuote, ShoppingBag, Utensils } from "lucide-react"
+import { Banknote, Check, CheckCircle2, Coffee, MessageSquareQuote, QrCode, ShoppingBag, Undo2, Utensils } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { formatOrderId } from "@/lib/format"
+import { formatOrderId, formatVND } from "@/lib/format"
 import { SegmentedControl } from "@/components/motion/segmented-control"
 import { PREV_ITEM_STATUS } from "@/hooks/useKitchenOrders"
 import type { KdsStatus, KdsOrder } from "@/hooks/useKitchenOrders"
-import { ConfirmCashPayment } from "@/components/staff/confirm-cash-payment"
+import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
 
 const COLUMNS: { status: KdsStatus; key: "columnNew" | "columnPreparing" | "columnReady"; dot: string }[] = [
   { status: "paid", key: "columnNew", dot: "bg-primary" },
@@ -53,6 +53,22 @@ export function regressTargetFor(order: KdsOrder) {
   return [...order.items].reverse().find((item) => PREV_ITEM_STATUS[item.status] !== null) ?? null
 }
 
+/**
+ * While a ticket is actively being prepared, keeps unfinished items (`preparing`)
+ * pinned at the top and sinks already-ticked items (`ready`/`served`) to the bottom
+ * (stable order within each group) so baristas never have to scroll past done drinks.
+ */
+export function sortTicketItemsForDisplay(
+  items: KdsOrder["items"],
+  isPreparing: boolean
+): KdsOrder["items"] {
+  if (!isPreparing) return items
+  return [
+    ...items.filter((item) => item.status === "preparing"),
+    ...items.filter((item) => item.status !== "preparing"),
+  ]
+}
+
 export function itemOptionsText(item: KdsOrder["items"][number], locale: string): string {
   const parts: string[] = []
   if (item.sizeName) parts.push(item.sizeName)
@@ -60,13 +76,73 @@ export function itemOptionsText(item: KdsOrder["items"][number], locale: string)
   return parts.join(" · ")
 }
 
-function ticketsFor(orders: KdsOrder[], status: KdsStatus) {
-  return orders.filter(
+export type BoardTicket = {
+  order: KdsOrder
+  mergedOrders: KdsOrder[]
+}
+
+/**
+ * Groups served, unpaid dine-in orders belonging to the same table into a
+ * single consolidated payment ticket so staff can hand over multiple rounds
+ * during a meal and collect one merged QR / cash bill at the end.
+ */
+export function consolidateServedTickets(orders: KdsOrder[]): BoardTicket[] {
+  const result: BoardTicket[] = []
+  const servedByTable = new Map<string, KdsOrder[]>()
+  const slotByTable = new Map<string, number>()
+
+  for (const order of orders) {
+    if (
+      order.orderType === "dine-in" &&
+      order.status === "served" &&
+      order.paymentStatus === "pending" &&
+      order.tableId
+    ) {
+      const existing = servedByTable.get(order.tableId)
+      if (existing) {
+        existing.push(order)
+      } else {
+        servedByTable.set(order.tableId, [order])
+        slotByTable.set(order.tableId, result.length)
+        result.push({ order, mergedOrders: [order] })
+      }
+    } else {
+      result.push({ order, mergedOrders: [order] })
+    }
+  }
+
+  for (const [tableId, group] of servedByTable.entries()) {
+    const sorted = [...group].sort((a, b) => a.createdAt - b.createdAt)
+    const primary = sorted[0]!
+    const merged: KdsOrder =
+      sorted.length === 1
+        ? primary
+        : {
+            ...primary,
+            items: sorted.flatMap((o) => o.items),
+            total: sorted.reduce((sum, o) => sum + o.total, 0),
+          }
+    result[slotByTable.get(tableId)!] = { order: merged, mergedOrders: sorted }
+  }
+
+  // Put tickets still needing completion confirmation ("ready") FIRST,
+  // and tickets already served & awaiting payment ("served") AFTER.
+  return [
+    ...result.filter((ticket) => ticket.order.status !== "served"),
+    ...result.filter((ticket) => ticket.order.status === "served"),
+  ]
+}
+
+function ticketsFor(orders: KdsOrder[], status: KdsStatus): BoardTicket[] {
+  const filtered = orders.filter(
     (order) =>
       order.status === status ||
       (status === "paid" && order.status === "pending_payment") ||
       (status === "ready" && order.status === "served")
   )
+  return status === "ready"
+    ? consolidateServedTickets(filtered)
+    : filtered.map((order) => ({ order, mergedOrders: [order] }))
 }
 
 export function KitchenBoard({
@@ -77,6 +153,7 @@ export function KitchenBoard({
   onHandOver,
   isItemPending,
   onConfirmPayment,
+  onConfirmOrder,
 }: {
   orders: KdsOrder[]
   now: number
@@ -84,7 +161,8 @@ export function KitchenBoard({
   onRegressItem: (orderId: string, itemId: string) => void
   onHandOver: (orderId: string) => void
   isItemPending: (orderId: string, itemId: string) => boolean
-  onConfirmPayment: (order: KdsOrder) => void
+  onConfirmPayment: (order: KdsOrder, method: RealPaymentMethod, mergedOrders?: KdsOrder[]) => void | Promise<void>
+  onConfirmOrder: (orderId: string) => void
 }) {
   const t = useTranslations("KitchenDisplay")
   const locale = useLocale()
@@ -125,10 +203,11 @@ export function KitchenBoard({
                     {t("empty")}
                   </div>
                 )}
-                {tickets.map((order) => (
+                {tickets.map(({ order, mergedOrders }) => (
                   <Ticket
                     key={order.id}
                     order={order}
+                    mergedOrders={mergedOrders}
                     now={now}
                     locale={locale}
                     onAdvanceItem={onAdvanceItem}
@@ -136,6 +215,7 @@ export function KitchenBoard({
                     onHandOver={onHandOver}
                     isItemPending={isItemPending}
                     onConfirmPayment={onConfirmPayment}
+                    onConfirmOrder={onConfirmOrder}
                   />
                 ))}
               </div>
@@ -149,6 +229,7 @@ export function KitchenBoard({
 
 function Ticket({
   order,
+  mergedOrders,
   now,
   locale,
   onAdvanceItem,
@@ -156,28 +237,52 @@ function Ticket({
   onHandOver,
   isItemPending,
   onConfirmPayment,
+  onConfirmOrder,
 }: {
   order: KdsOrder
+  mergedOrders: KdsOrder[]
   now: number
   locale: string
   onAdvanceItem: (orderId: string, itemId: string) => void
   onRegressItem: (orderId: string, itemId: string) => void
   onHandOver: (orderId: string) => void
   isItemPending: (orderId: string, itemId: string) => boolean
-  onConfirmPayment: (order: KdsOrder) => void
+  onConfirmPayment: (order: KdsOrder, method: RealPaymentMethod, mergedOrders?: KdsOrder[]) => void | Promise<void>
+  onConfirmOrder: (orderId: string) => void
 }) {
   const t = useTranslations("KitchenDisplay")
+  // Local only: "Xác nhận hoàn thành" opens the QR / cash choice; nothing is written until a method is picked.
+  const [isPaying, setIsPaying] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const done = order.items.filter((item) => item.status !== "preparing").length
   const late = now - order.createdAt >= 600000
-  const paymentAction = paymentActionForOrder(order)
+  const isNew = order.status === "paid" || order.status === "pending_payment"
+  const isPreparing = order.status === "preparing"
+  const isUnpaid = order.paymentStatus !== "paid"
+  const showPayment = (order.status === "ready" && isUnpaid && isPaying) || paymentActionForOrder(order) === "confirm-payment"
   const regressTarget = regressTargetFor(order)
+  const undoTarget = regressTarget && regressTarget.status === "ready" ? regressTarget : null
+
+  async function pay(method: RealPaymentMethod) {
+    setIsSubmitting(true)
+    try {
+      if (mergedOrders.length > 1) {
+        await onConfirmPayment(order, method, mergedOrders)
+      } else {
+        await onConfirmPayment(order, method)
+      }
+    } finally {
+      setIsSubmitting(false)
+      setIsPaying(false)
+    }
+  }
 
   return (
     <article className="nb-border nb-shadow flex flex-col gap-3 rounded-xl bg-card p-3.5 md:p-3 md:shadow-[2px_2px_0_var(--ink)]">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="text-[22px] leading-none font-extrabold tabular-nums md:text-[17px]">#{formatOrderId(order.id)}</p>
-          <div className="mt-1.5 flex items-center gap-1.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <span
               className={cn(
                 "nb-border-sm inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold",
@@ -187,6 +292,16 @@ function Ticket({
               {order.orderType === "pickup" ? <ShoppingBag className="size-3" /> : <Utensils className="size-3" />}
               {order.orderType === "pickup" ? t("pickup") : t("table", { table: order.table ?? "" })}
             </span>
+            {mergedOrders.length > 1 && (
+              <span className="nb-border-sm inline-flex items-center rounded-full bg-warn/20 px-2 py-0.5 text-[10px] font-extrabold text-card-foreground">
+                {t("mergedRoundsBadge", { count: mergedOrders.length })}
+              </span>
+            )}
+            {order.status === "served" && isUnpaid && (
+              <span className="nb-border-sm inline-flex items-center rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-extrabold text-primary">
+                {t("awaitingPaymentBadge")}
+              </span>
+            )}
             <span className="text-[11px] font-semibold text-muted-foreground">
               {new Date(order.createdAt).toLocaleTimeString(locale === "vi" ? "vi-VN" : "en-US", {
                 hour: "2-digit",
@@ -200,45 +315,59 @@ function Ticket({
           <p className={cn("text-xl leading-none font-extrabold", late ? "text-destructive" : "text-card-foreground")}>
             {formatElapsed(order.createdAt, now)}
           </p>
-          <p className="mt-1 text-[10px] font-bold text-muted-foreground">
-            {done}/{order.items.length} {t("itemsLabel")}
-          </p>
+          {!isNew && (
+            <p className="mt-1 text-[10px] font-bold text-muted-foreground">
+              {done}/{order.items.length} {t("itemsLabel")}
+            </p>
+          )}
         </div>
       </div>
 
-      <div className="flex flex-col gap-2.5">
-        {order.items.map((item) => {
-          // One tap, straight to done-looking (green/checked/struck) --
-          // matches the reference's per-item checklist exactly. The real
-          // status underneath is "ready", not "served" (see
-          // NEXT_ITEM_STATUS's comment for why) -- visually identical
-          // either way, so the checkbox only cares whether it's still
-          // "preparing" or not.
-          const done = item.status !== "preparing"
+      {isPreparing && (
+        <div className="nb-border-sm h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+          <div className="h-full bg-success transition-[width] duration-200" style={{ width: `${(done / Math.max(1, order.items.length)) * 100}%` }} />
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        {sortTicketItemsForDisplay(order.items, isPreparing).map((item) => {
+          const checked = item.status !== "preparing"
           const optionsText = itemOptionsText(item, locale)
+          // New tickets are read-only until confirmed; after that a tap ticks
+          // (preparing -> ready) or unticks (ready -> preparing). Served items stay put.
+          const toggleable = !isNew && !showPayment && item.status !== "served"
+          const name = (
+            <span className={cn("min-w-0 flex-1 text-[15px] font-bold leading-snug md:text-sm", checked && !isNew && "text-muted-foreground line-through")}>
+              {item.quantity}× {locale === "vi" ? item.nameVi : item.nameEn}
+              {optionsText && <span className="mt-0.5 block text-[11px] font-semibold text-muted-foreground no-underline">{optionsText}</span>}
+            </span>
+          )
           return (
             <div key={item.id} className="flex flex-col gap-1.5">
-              <button
-                type="button"
-                onClick={() => onAdvanceItem(order.id, item.id)}
-                disabled={done || order.status === "pending_payment" || isItemPending(order.id, item.id)}
-                className="nb-border-sm flex min-h-12 items-start gap-2.5 rounded-xl bg-muted p-2.5 text-left disabled:pointer-events-none md:min-h-0 md:gap-2 md:rounded-none md:border-0 md:bg-transparent md:p-0"
-              >
-                <span
+              {isNew ? (
+                <div className="flex items-start gap-2 rounded-xl bg-muted/60 px-2.5 py-2">{name}</div>
+              ) : (
+                <button
+                  type="button"
+                  aria-pressed={checked}
+                  onClick={() => (item.status === "preparing" ? onAdvanceItem(order.id, item.id) : onRegressItem(order.id, item.id))}
+                  disabled={!toggleable || isItemPending(order.id, item.id)}
                   className={cn(
-                    "nb-border-sm mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md md:size-5 md:rounded-[5px]",
-                    done ? "bg-success text-white" : "bg-card"
+                    "nb-border-sm nb-press-sm flex min-h-[52px] items-start gap-2.5 rounded-xl p-2.5 text-left transition-colors disabled:pointer-events-none",
+                    checked ? "bg-success/15" : "bg-card hover:bg-muted"
                   )}
                 >
-                  {done && <Check className="size-3" />}
-                </span>
-                <span className={cn("min-w-0 flex-1 text-[15px] font-bold leading-snug md:text-sm md:font-extrabold md:leading-tight", done && "text-muted-foreground line-through")}>
-                  {item.quantity}× {locale === "vi" ? item.nameVi : item.nameEn}
-                  {optionsText && (
-                    <span className="mt-0.5 block text-[11px] font-semibold text-muted-foreground no-underline">{optionsText}</span>
-                  )}
-                </span>
-              </button>
+                  <span
+                    className={cn(
+                      "nb-border-sm mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md",
+                      checked ? "bg-success text-white" : "bg-card"
+                    )}
+                  >
+                    {checked && <Check className="size-4" />}
+                  </span>
+                  {name}
+                </button>
+              )}
               {item.note && (
                 <div className="nb-border-sm ml-7 flex items-start gap-2 rounded-md bg-warn/15 px-2.5 py-1.5">
                   <MessageSquareQuote className="mt-0.5 size-3.5 shrink-0 text-warn" />
@@ -250,53 +379,69 @@ function Ticket({
         })}
       </div>
 
-      {paymentAction === "confirm-payment" ? (
-        <ConfirmCashPayment onConfirm={() => onConfirmPayment(order)} />
-      ) : order.status === "ready" ? (
-        // Every item is "ready" -- the one deliberate tap that hands the
-        // whole order over (and, if already paid, is what actually
-        // completes it). Never an automatic side effect of the last
-        // per-item tap; see NEXT_ITEM_STATUS's comment for why that
-        // distinction is the whole point of this branch.
-        <div className="flex items-center gap-2">
-          {regressTarget && (
-            <button
-              type="button"
-              onClick={() => onRegressItem(order.id, regressTarget.id)}
-              disabled={isItemPending(order.id, regressTarget.id)}
-              aria-label={t("undoItem")}
-              title={t("undoItem")}
-              className="nb-border nb-shadow-sm nb-press flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-card text-muted-foreground disabled:opacity-40 md:h-10 md:w-10 md:rounded-lg"
-            >
-              <CornerUpLeft className="size-4" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onHandOver(order.id)}
-            className="nb-border nb-shadow nb-press h-12 flex-1 rounded-xl bg-success text-sm font-extrabold uppercase tracking-wider text-white md:h-10 md:rounded-lg md:text-xs md:tracking-wide"
-          >
-            {t("markServed")}
-          </button>
-        </div>
-      ) : regressTarget ? (
-        // Some items are still "preparing" -- each item's own row above is
-        // the only way to advance it (tapping it directly). This ticket-level
-        // control is undo-only here on purpose: a bottom-of-card "advance"
-        // button used to silently tick whichever item happened to be first
-        // in line, which looked like "move this order to Preparing" but
-        // actually marked a specific, arbitrary drink done -- a real bug,
-        // not a shortcut worth keeping.
+      {isNew ? (
         <button
           type="button"
-          onClick={() => onRegressItem(order.id, regressTarget.id)}
-          disabled={isItemPending(order.id, regressTarget.id)}
-          aria-label={t("undoItem")}
-          title={t("undoItem")}
-          className="nb-border nb-shadow-sm nb-press flex h-12 w-12 shrink-0 items-center justify-center self-start rounded-xl bg-card text-muted-foreground disabled:opacity-40 md:h-10 md:w-10 md:rounded-lg"
+          onClick={() => onConfirmOrder(order.id)}
+          className="nb-border nb-shadow-sm nb-press flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-extrabold tracking-wide text-primary-foreground uppercase"
         >
-          <CornerUpLeft className="size-4" />
+          <Check className="size-5" />
+          {t("confirmOrder")}
         </button>
+      ) : showPayment ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-center text-[13px] font-extrabold tabular-nums">{t("collectPayment", { total: formatVND(order.total) })}</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => pay("qr")}
+              className="nb-border-sm nb-shadow-sm nb-press flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-primary text-sm font-bold text-primary-foreground disabled:opacity-50"
+            >
+              <QrCode className="size-5" />
+              {t("payQr")}
+            </button>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => pay("cash")}
+              className="nb-border-sm nb-shadow-sm nb-press flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-success text-sm font-bold text-white disabled:opacity-50"
+            >
+              <Banknote className="size-5" />
+              {t("payCash")}
+            </button>
+          </div>
+          {order.status === "ready" && (
+            <button type="button" onClick={() => setIsPaying(false)} className="min-h-11 self-center px-3 text-xs font-bold text-muted-foreground underline">
+              {t("cancel")}
+            </button>
+          )}
+        </div>
+      ) : order.status === "ready" ? (
+        <button
+          type="button"
+          // Dine-in unpaid rounds hand over straight into the table's consolidated
+          // "Chờ thanh toán" card (merging rounds on the same table). Already-paid
+          // orders also hand over directly; legacy unpaid pickup opens QR / cash inline.
+          onClick={() => (isUnpaid && order.orderType === "pickup" ? setIsPaying(true) : onHandOver(order.id))}
+          className="nb-border nb-shadow-sm nb-press flex min-h-12 items-center justify-center gap-2 rounded-xl bg-success text-sm font-extrabold tracking-wide text-white uppercase"
+        >
+          <CheckCircle2 className="size-5" />
+          {t("confirmComplete")}
+        </button>
+      ) : isPreparing ? (
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => undoTarget && onRegressItem(order.id, undoTarget.id)}
+            disabled={!undoTarget || isItemPending(order.id, undoTarget.id)}
+            className="nb-border-sm nb-shadow-sm nb-press flex min-h-12 items-center justify-center gap-2 rounded-xl bg-card text-sm font-bold hover:bg-muted disabled:opacity-40"
+          >
+            <Undo2 className="size-5" />
+            {t("undoTick")}
+          </button>
+          <p className="text-center text-[11px] font-medium text-muted-foreground">{t("autoReadyHint")}</p>
+        </div>
       ) : null}
     </article>
   )

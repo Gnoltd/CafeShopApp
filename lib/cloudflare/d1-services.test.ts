@@ -12,6 +12,7 @@ import {
   setD1ItemCategories,
   setD1ItemModifierGroups,
   setD1ItemSizes,
+  updateD1ModifierGroup,
   updateD1ShopSettings,
 } from "./menu-d1"
 import {
@@ -29,10 +30,14 @@ import {
 import {
   D1KdsError,
   advanceD1OrderItemStatus,
+  confirmD1ConsolidatedOrderPayment,
+  confirmD1KitchenOrder,
+  confirmD1OrderPayment,
   confirmD1TablePayment,
   createD1Table,
   getD1ActiveSessionTableIds,
   getD1KitchenOrders,
+  getD1PaidOrders,
   getD1TablesWithQrTokens,
   markD1OrderItemsServed,
   recallD1LastCompletedOrder,
@@ -254,5 +259,211 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     expect(await abandonD1TableSession(db, rotated.qrToken!)).toBe(true)
 
     await expect(advanceD1OrderItemStatus(db, "x", "bogus" as never)).rejects.toBeInstanceOf(D1KdsError)
+  })
+
+  it("supports per-item Sweetness options, customer notes, KDS confirmOrder, per-order QR/cash settle, and revenue report", async () => {
+    const catalog = await getD1PublicMenuData(db)
+    const blackCoffee = catalog.items.find((i) => i.nameEn === "Black Coffee")!
+    const pureJuice = catalog.items.find((i) => i.nameEn === "Orange Pineapple Juice")!
+
+    // Sweetness is attached per-item: coffee has it in canonical 100->0 order; pure pressed juice does not.
+    const sweetnessGroup = blackCoffee.modifierGroups.find((g) => g.nameEn === "Sweetness")
+    expect(sweetnessGroup).toBeDefined()
+    expect(sweetnessGroup!.options.map((o) => o.nameEn)).toEqual([
+      "100% Sugar",
+      "70% Sugar (Less Sweet)",
+      "50% Sugar (Half Sugar)",
+      "30% Sugar (Light Sugar)",
+      "0% Sugar (No Sugar)",
+    ])
+    expect(pureJuice.modifierGroups.some((g) => g.nameEn === "Sweetness")).toBe(false)
+
+    const sugar50 = sweetnessGroup!.options[2]!
+    const sugar0 = sweetnessGroup!.options[4]!
+    const tables = await getD1TablesWithQrTokens(db)
+    const table = tables[0]!
+
+    // Round 1: Black Coffee 50% sugar + customer note.
+    await addD1CartItem(db, table.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [sugar50.id],
+      note: "Ít đá, mang ra trước",
+      quantity: 1,
+    })
+    const round1 = await placeD1TableRound(db, table.qrToken!, crypto.randomUUID())
+
+    // Round 2 on same table: Black Coffee 0% sugar + different note.
+    await addD1CartItem(db, table.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[1]!.id,
+      modifierIds: [sugar0.id],
+      note: "Không ống hút",
+      quantity: 1,
+    })
+    const round2 = await placeD1TableRound(db, table.qrToken!, crypto.randomUUID())
+
+    let kds = await getD1KitchenOrders(db)
+    expect(kds).toHaveLength(2)
+    expect(kds[0]!.status).toBe("paid")
+    expect(kds[0]!.items[0]!.modifierNames.map((m) => m.nameVi)).toContain("50% Đường (Nửa đường)")
+    expect(kds[0]!.items[0]!.note).toBe("Ít đá, mang ra trước")
+
+    // confirmOrder moves ONLY paid -> preparing without touching item statuses, and is idempotent.
+    await confirmD1KitchenOrder(db, round1.orderId)
+    await confirmD1KitchenOrder(db, round1.orderId)
+    kds = await getD1KitchenOrders(db)
+    expect(kds.find((o) => o.id === round1.orderId)!.status).toBe("preparing")
+    expect(kds.find((o) => o.id === round1.orderId)!.items[0]!.status).toBe("preparing")
+    expect(kds.find((o) => o.id === round2.orderId)!.status).toBe("paid")
+
+    // Tick Round 1 item -> ready -> served, then settle Round 1 via QR.
+    const r1ItemId = kds.find((o) => o.id === round1.orderId)!.items[0]!.id
+    await advanceD1OrderItemStatus(db, r1ItemId, "ready")
+    await markD1OrderItemsServed(db, [round1.orderId])
+    expect(await confirmD1OrderPayment(db, round1.orderId, "qr")).toBe(1)
+
+    // Round 1 is completed, but Round 2 is still active so table stays occupied & session stays active!
+    kds = await getD1KitchenOrders(db)
+    expect(kds.map((o) => o.id)).toEqual([round2.orderId])
+    expect(await getD1ActiveSessionTableIds(db)).toContain(table.id)
+    expect((await getD1TableByQrToken(db, table.qrToken!))?.status).toBe("occupied")
+
+    // Confirm, ready, serve, and settle Round 2 via cash -> now table flips to cleaning & session closes.
+    await confirmD1KitchenOrder(db, round2.orderId)
+    const r2ItemId = kds[0]!.items[0]!.id
+    await advanceD1OrderItemStatus(db, r2ItemId, "ready")
+    await markD1OrderItemsServed(db, [round2.orderId])
+    expect(await confirmD1OrderPayment(db, round2.orderId, "cash")).toBe(1)
+
+    expect(await getD1KitchenOrders(db)).toHaveLength(0)
+    expect(await getD1ActiveSessionTableIds(db)).not.toContain(table.id)
+    expect((await getD1TableByQrToken(db, table.qrToken!))?.status).toBe("cleaning")
+
+    // Revenue query returns both paid orders with distinct methods (qr vs cash) and paidAt populated.
+    const fromIso = new Date(Date.now() - 60_000).toISOString()
+    const toIso = new Date(Date.now() + 60_000).toISOString()
+    const paidOrders = await getD1PaidOrders(db, fromIso, toIso)
+    expect(paidOrders).toHaveLength(2)
+    const byId = new Map(paidOrders.map((o) => [o.id, o]))
+    expect(byId.get(round1.orderId)).toMatchObject({
+      paymentMethod: "qr",
+      paymentStatus: "paid",
+      total: 25000,
+    })
+    expect(byId.get(round1.orderId)!.paidAt).toBeTypeOf("number")
+    expect(byId.get(round2.orderId)).toMatchObject({
+      paymentMethod: "cash",
+      paymentStatus: "paid",
+      total: 33000,
+    })
+    expect(byId.get(round2.orderId)!.paidAt).toBeTypeOf("number")
+
+    // Admin can create a multi-option group (Ice Level), edit options & reorder, and gets 409 if deleting an option used in past orders.
+    const iceGroup = await createD1ModifierGroup(db, {
+      nameVi: "Lượng Đá",
+      nameEn: "Ice Level",
+      required: false,
+      options: [
+        { nameVi: "Đá bình thường", nameEn: "Normal Ice", priceDelta: 0 },
+        { nameVi: "Ít đá", nameEn: "Less Ice", priceDelta: 0 },
+        { nameVi: "Không đá", nameEn: "No Ice", priceDelta: 0 },
+      ],
+    })
+    expect(iceGroup.options).toHaveLength(3)
+
+    const updatedIce = await updateD1ModifierGroup(db, iceGroup.id, {
+      nameVi: "Mức Đá",
+      nameEn: "Ice Level",
+      required: false,
+      options: [
+        { id: iceGroup.options[1]!.id, nameVi: "Ít đá", nameEn: "Less Ice", priceDelta: 0 },
+        { id: iceGroup.options[0]!.id, nameVi: "Đá bình thường", nameEn: "Normal Ice", priceDelta: 0 },
+        { nameVi: "Đá riêng", nameEn: "Ice on Side", priceDelta: 2000 },
+      ],
+    })
+    expect(updatedIce.nameVi).toBe("Mức Đá")
+    expect(updatedIce.options.map((o) => o.nameVi)).toEqual(["Ít đá", "Đá bình thường", "Đá riêng"])
+    expect(updatedIce.options[0]!.id).toBe(iceGroup.options[1]!.id)
+
+    // Trying to remove sugar50 (already referenced by round1 order_item_modifiers) is cleanly rejected with 409 modifier_in_use.
+    await expect(
+      updateD1ModifierGroup(db, sweetnessGroup!.id, {
+        nameVi: "Độ Ngọt",
+        nameEn: "Sweetness",
+        required: false,
+        options: sweetnessGroup!.options
+          .filter((o) => o.id !== sugar50.id)
+          .map((o) => ({ id: o.id, nameVi: o.nameVi, nameEn: o.nameEn, priceDelta: o.priceDelta })),
+      })
+    ).rejects.toMatchObject({ code: "modifier_in_use", status: 409 })
+  })
+
+  it("consolidates multiple served unpaid rounds from the same table into one single paid order and rejects cross-table merges", async () => {
+    const catalog = await getD1PublicMenuData(db)
+    const blackCoffee = catalog.items.find((i) => i.nameEn === "Black Coffee")!
+    const milkCoffee = catalog.items.find((i) => i.nameEn === "Milk Coffee")!
+    const tables = await getD1TablesWithQrTokens(db)
+    const table2 = tables[1]!
+    const table3 = tables[2]!
+
+    // Table 2 places Round 1 (Black Coffee M = 25,000) and staff hands it over (served, unpaid).
+    await addD1CartItem(db, table2.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      note: "Ít đá",
+      quantity: 1,
+    })
+    const round1 = await placeD1TableRound(db, table2.qrToken!, crypto.randomUUID())
+    await markD1OrderItemsServed(db, [round1.orderId])
+
+    // Table 2 later places Round 2 (Milk Coffee M = 29,000) and staff hands it over too.
+    await addD1CartItem(db, table2.qrToken!, {
+      menuItemId: milkCoffee.id,
+      sizeId: milkCoffee.sizes[0]!.id,
+      modifierIds: [],
+      note: "Nhiều sữa",
+      quantity: 2,
+    })
+    const round2 = await placeD1TableRound(db, table2.qrToken!, crypto.randomUUID())
+    await markD1OrderItemsServed(db, [round2.orderId])
+
+    // Table 3 places an unrelated round (used to assert cross-table merge is rejected).
+    await addD1CartItem(db, table3.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    const table3Round = await placeD1TableRound(db, table3.qrToken!, crypto.randomUUID())
+    await markD1OrderItemsServed(db, [table3Round.orderId])
+
+    await expect(
+      confirmD1ConsolidatedOrderPayment(db, [round1.orderId, table3Round.orderId], "qr")
+    ).rejects.toMatchObject({ code: "cross_table_merge", status: 400 })
+
+    // Consolidate & pay Table 2's 2 rounds via QR into ONE single order!
+    const merged = await confirmD1ConsolidatedOrderPayment(db, [round2.orderId, round1.orderId], "qr")
+    expect(merged).toEqual({ primaryOrderId: round1.orderId, mergedCount: 2 })
+
+    // Table 2 session is closed and table flips to cleaning, while Table 3 stays active.
+    expect((await getD1TableByQrToken(db, table2.qrToken!))?.status).toBe("cleaning")
+    expect(await getD1ActiveSessionTableIds(db)).not.toContain(table2.id)
+    expect(await getD1ActiveSessionTableIds(db)).toContain(table3.id)
+
+    // Revenue query sees ONLY ONE merged paid order for Table 2 with all 2 line items & 83,000 total!
+    const fromIso = new Date(Date.now() - 60_000).toISOString()
+    const toIso = new Date(Date.now() + 60_000).toISOString()
+    const paid = await getD1PaidOrders(db, fromIso, toIso)
+    expect(paid).toHaveLength(1)
+    expect(paid[0]).toMatchObject({
+      id: round1.orderId,
+      paymentMethod: "qr",
+      paymentStatus: "paid",
+      total: 83000,
+    })
+    expect(paid[0]!.items).toHaveLength(2)
+    expect(paid[0]!.items.map((i) => i.note).sort()).toEqual(["Nhiều sữa", "Ít đá"])
   })
 })

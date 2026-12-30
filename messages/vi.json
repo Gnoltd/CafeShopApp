@@ -30,7 +30,7 @@
   },
   "Nav": {
     "home": "Trang Chủ",
-    "menu": "Thực Đơn",
+    "menu": "Đồ Uống",
     "pos": "Bán Hàng",
     "kitchenDisplay": "KDS",
     "dashboard": "Tổng Quan",
@@ -41,7 +41,8 @@
     "adminSubtitle": "Quản trị hệ thống",
     "operationsNav": "Điều hướng vận hành",
     "guestHome": "Xem trang khách",
-    "openMenu": "Mở menu"
+    "openMenu": "Mở menu",
+    "revenue": "Doanh Thu"
   },
   "Auth": {
     "login": "Đăng Nhập",
@@ -59,13 +60,13 @@
   },
   "Customer": {
     "back": "Quay Lại",
-    "menuTitle": "Thực Đơn",
+    "menuTitle": "Menu Đồ Uống",
     "tableOrderTitle": "Đặt Món Tại Bàn"
   },
   "Home": {
     "scanMessage": "Mỗi bàn có một mã QR riêng — quét mã đó để xem menu và đặt món.",
     "scanQr": "Quét mã QR",
-    "viewMenu": "Xem thực đơn",
+    "viewMenu": "Xem menu đồ uống",
     "welcome": "Chào mừng đến với",
     "bestSellers": "Món bán chạy",
     "addressLabel": "Địa chỉ",
@@ -91,12 +92,12 @@
     "tablesTitle": "Quản Lý Bàn"
   },
   "Admin": {
-    "menuTitle": "Quản Lý Thực Đơn",
+    "menuTitle": "Quản Lý Đồ Uống",
     "staffTitle": "Nhân Viên",
     "settingsTitle": "Cài Đặt"
   },
   "Menu": {
-    "browseTitle": "Xem thực đơn · Gọi món tại bàn",
+    "browseTitle": "Menu đồ uống · Gọi món tại bàn",
     "browseHelp": "Quét mã QR trên bàn để chọn món và gửi yêu cầu đến bếp.",
     "unavailable": "Tạm hết",
     "preferences": "Ngôn ngữ và giao diện",
@@ -115,18 +116,20 @@
     "scanToOrder": "Quét mã QR tại bàn để đặt món",
     "orderNow": "Gọi món",
     "orderAtTable": "Gọi món tại Bàn {number}",
-    "scanAndOrder": "Quét QR để gọi món"
+    "scanAndOrder": "Quét QR để gọi món",
+    "noteLabel": "Ghi chú (tùy chọn)",
+    "notePlaceholder": "VD: Ít đá, không ống hút, mang ra sau..."
   },
   "TableLanding": {
     "invalidTitle": "Mã Bàn Không Hợp Lệ",
     "invalidMessage": "Vui lòng quét lại mã QR trên bàn hoặc nhờ nhân viên hỗ trợ.",
-    "backToMenu": "Về Thực Đơn"
+    "backToMenu": "Về Menu Đồ Uống"
   },
   "TableSession": {
-    "menuTabLabel": "Thực đơn",
+    "menuTabLabel": "Đồ uống",
     "orderTabLabel": "Đơn của bàn",
     "draftCartTitle": "Lượt Gọi Hiện Tại",
-    "emptyDraftCart": "Thêm món từ thực đơn để bắt đầu lượt gọi này.",
+    "emptyDraftCart": "Thêm đồ uống từ menu để bắt đầu lượt gọi này.",
     "placeOrderButton": "Đặt Món",
     "placingOrder": "Đang đặt…",
     "roundLabel": "Lượt {number}",
@@ -201,7 +204,19 @@
     "confirmCashReceived": "Xác nhận thu tiền mặt",
     "inventoryTooltip": "Chưa khả dụng — Kho Hàng chỉ dành cho quản lý/quản trị viên",
     "notificationsTooltip": "Chưa khả dụng — chưa có hệ thống thông báo",
-    "settingsTooltip": "Chưa khả dụng — chưa có trang cài đặt cho nhân viên"
+    "settingsTooltip": "Chưa khả dụng — chưa có trang cài đặt cho nhân viên",
+    "confirmOrder": "Xác nhận đơn",
+    "undoTick": "Hoàn tác",
+    "autoReadyHint": "Tick đủ món sẽ tự chuyển sang Sẵn sàng",
+    "confirmComplete": "Xác nhận hoàn thành",
+    "collectPayment": "Xác nhận thu tiền · {total}",
+    "payQr": "QR",
+    "payCash": "Tiền mặt",
+    "cancel": "Huỷ",
+    "confirmUnsupported": "Máy chủ chưa hỗ trợ xác nhận đơn. Vui lòng báo quản trị.",
+    "servePayLater": "Đã giao · Thanh toán sau",
+    "mergedRoundsBadge": "Gộp {count} lượt",
+    "awaitingPaymentBadge": "Chờ thanh toán"
   },
   "AdminMenu": {
     "availableCount": "{count} món đang bán",
@@ -210,7 +225,7 @@
     "sizesColumn": "Kích cỡ",
     "popularColumn": "Phổ biến",
     "sizesCount": "{count} kích cỡ",
-    "title": "Quản lý thực đơn",
+    "title": "Quản lý đồ uống",
     "subtitle": "Thiết lập danh mục, món uống, kích cỡ và trạng thái phục vụ theo thời gian thực.",
     "addItem": "Thêm món",
     "editItemTitle": "Sửa Món",
@@ -251,6 +266,20 @@
     "removeSize": "Xóa kích cỡ",
     "addSize": "Thêm Kích Cỡ",
     "sizeRequiredFieldsError": "Mỗi kích cỡ cần có tên và giá hợp lệ.",
+    "optionGroupsLabel": "Tùy Chọn Theo Món (Độ Ngọt, Sữa...)",
+    "optionGroupsHint": "Bật/tắt hoặc chỉnh sửa nhóm tùy chọn cho món",
+    "noOptionGroupsYet": "Chưa có nhóm tùy chọn nào.",
+    "editOptionGroup": "Sửa nhóm tùy chọn",
+    "addNewOptionGroup": "Thêm Nhóm Tùy Chọn Mới",
+    "optionGroupNameViPlaceholder": "Tên nhóm (VD: Lượng Đá)",
+    "optionGroupNameEnPlaceholder": "Group name (e.g. Ice Level)",
+    "optionNameViPlaceholder": "Tên mức (VD: Ít đá)",
+    "optionNameEnPlaceholder": "Option (e.g. Less Ice)",
+    "addOptionRow": "Thêm lựa chọn",
+    "removeOption": "Xóa lựa chọn",
+    "optionGroupRequiredFieldsError": "Cần tên nhóm và ít nhất 2 lựa chọn hợp lệ (tên VI, EN và giá ≥ 0).",
+    "optionGroupSaveError": "Không thể lưu nhóm tùy chọn. Vui lòng thử lại.",
+    "optionInUseDeleteError": "Không thể xóa lựa chọn đã có trong đơn hàng trước đó — hãy đổi tên thay vì xóa.",
     "extrasLabel": "Tùy Chọn Thêm",
     "noExtrasYet": "Chưa có tùy chọn thêm nào.",
     "addNewExtra": "+ Thêm Tùy Chọn Mới",
@@ -272,7 +301,7 @@
     "previous": "Trước",
     "next": "Sau",
     "deleteConfirmTitle": "Xóa món này?",
-    "deleteConfirmBody": "“{name}” sẽ bị xóa khỏi thực đơn cùng với các size, món thêm và công thức liên quan. Không thể hoàn tác.",
+    "deleteConfirmBody": "“{name}” sẽ bị xóa khỏi menu đồ uống cùng với các size, món thêm và công thức liên quan. Không thể hoàn tác.",
     "categoriesTitle": "Danh Mục",
     "manageCategories": "Quản Lý",
     "doneCategories": "Xong",
@@ -361,5 +390,35 @@
     "loading": "Đang tải…",
     "loadError": "Không thể tải cài đặt — vui lòng thử lại.",
     "saveError": "Không thể lưu cài đặt — vui lòng thử lại."
+  },
+  "AdminRevenue": {
+    "title": "Doanh thu",
+    "subtitle": "Tổng hợp tiền đã thu theo ngày và phương thức",
+    "rangeToday": "Hôm nay",
+    "range7": "7 ngày",
+    "range30": "30 ngày",
+    "totalRevenue": "Tổng doanh thu",
+    "cash": "Tiền mặt",
+    "qr": "QR",
+    "otherMethod": "Khác",
+    "orderCount": "Số đơn",
+    "avgPerOrder": "TB / đơn",
+    "dailyChart": "Doanh thu theo ngày",
+    "topItems": "Món bán chạy",
+    "transactions": "Giao dịch",
+    "colTime": "Giờ",
+    "colOrder": "Mã đơn",
+    "colTable": "Bàn",
+    "colItems": "Số món",
+    "colMethod": "Phương thức",
+    "colAmount": "Số tiền",
+    "qtySold": "{count} ly",
+    "exportCsv": "Xuất CSV",
+    "empty": "Chưa có giao dịch trong khoảng này.",
+    "loading": "Đang tải…",
+    "loadError": "Không tải được doanh thu.",
+    "prev": "Trước",
+    "next": "Sau",
+    "showing": "Hiển thị {from}–{to} trong {total} giao dịch"
   }
 }

@@ -55,7 +55,9 @@ export function HeaderActionsStack({ role }: { role: string | null }) {
   const pathname = usePathname()
   if (!pathname.startsWith("/staff") && !pathname.startsWith("/admin")) {
     return (
-      <div id="header-actions-stack" className="fixed top-1 right-4 z-50 md:top-2">
+      <div id="header-actions-stack" className="fixed top-1 right-4 z-50 flex items-center gap-2 md:top-2">
+        {/* Guests with a scanned table see it right here (renders nothing for a plain guest). */}
+        {(!role || role === "customer") && <RoleBadge role={role} />}
         <PreferencesButton role={role} />
       </div>
     )

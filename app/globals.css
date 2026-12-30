@@ -24,6 +24,8 @@
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
+  --color-chart-qr: var(--chart-qr);
+  --color-chart-cash: var(--chart-cash);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -79,6 +81,9 @@
   --input: #eee0d2;
   --ring: #b3341f;
   --chart-1: #b3341f;
+  /* Revenue chart pair (validated: CVD ΔE 20, normal ΔE 22 on --card). */
+  --chart-qr: #b3341f;
+  --chart-cash: #e08e45;
   --chart-2: #6f4e37;
   --chart-3: #c9a66b;
   --chart-4: #e08e45;
@@ -122,6 +127,8 @@
   --input: #3a2e22;
   --ring: #e0663f;
   --chart-1: #e0663f;
+  --chart-qr: #d9573a;
+  --chart-cash: #d9a03f;
   --chart-2: #c9a66b;
   --chart-3: #f2c88f;
   --chart-4: #e08e45;

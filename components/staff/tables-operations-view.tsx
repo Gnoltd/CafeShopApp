@@ -26,6 +26,10 @@ import {
   useTableSettlement,
 } from "@/hooks/useTableSettlement"
 import { ConfirmCashPayment } from "@/components/staff/confirm-cash-payment"
+
+// Payment is collected per order on the KDS now (QR / cash, 2026-12-30);
+// the table-level cash settlement is hidden, not deleted.
+const SHOW_TABLE_CASH_SETTLEMENT = false
 import { TableForm } from "@/components/staff/table-form"
 import { SegmentedControl } from "@/components/motion/segmented-control"
 import { formatVND } from "@/lib/format"
@@ -400,7 +404,7 @@ export function TablesOperationsView() {
               {t("serveReadyItems")}
             </button>
           )}
-          {summary.rounds.length > 0 && (
+          {SHOW_TABLE_CASH_SETTLEMENT && summary.rounds.length > 0 && (
             <ConfirmCashPayment
               className="min-h-12 w-full rounded-xl bg-primary text-sm text-primary-foreground"
               disabled={pendingActionKeys.has(`${table.id}:pay`)}
@@ -422,7 +426,7 @@ export function TablesOperationsView() {
             <SegmentedControl
               variant="chips"
               layoutId="tables-filter-pill"
-              className="md:flex-wrap md:pr-0"
+              className="md:flex-wrap md:pr-1.5"
               value={filter}
               onChange={setFilter}
               options={filterChips.map((chip) => ({ value: chip.value, label: `${chip.label} ${chip.count}` }))}

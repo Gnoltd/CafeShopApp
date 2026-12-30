@@ -3,7 +3,19 @@
 import { useEffect, useRef, useState } from "react"
 import Image from "next/image"
 import { useTranslations } from "next-intl"
-import { UploadCloud, X, Plus, Pencil, ChevronUp, ChevronDown, Check } from "lucide-react"
+import {
+  UploadCloud,
+  X,
+  Plus,
+  Pencil,
+  ChevronUp,
+  ChevronDown,
+  Check,
+  Coffee,
+  CupSoda,
+  Cookie,
+  Milk,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FormDialog } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -26,7 +38,12 @@ import type {
   MenuPort,
 } from "@/lib/supabase/menu-data"
 
-const ICON_OPTIONS: MenuIcon[] = ["coffee", "cup-soda", "cookie", "milk"]
+const ICON_OPTIONS: { value: MenuIcon; Icon: typeof Coffee; label: string }[] = [
+  { value: "coffee", Icon: Coffee, label: "Coffee" },
+  { value: "cup-soda", Icon: CupSoda, label: "Cold Drink" },
+  { value: "cookie", Icon: Cookie, label: "Bakery" },
+  { value: "milk", Icon: Milk, label: "Milk / Yogurt" },
+]
 
 export function MenuItemForm({
   categories,
@@ -105,6 +122,27 @@ export function MenuItemForm({
     (isCloudflareD1Backend() ? createApiMenuAdapter() : createSupabaseMenuAdapter(createClient()))
   )
   const port = injectedPort ?? defaultPort
+  const [optionGroups, setOptionGroups] = useState<MenuModifierGroup[]>([])
+  const [selectedOptionGroupIds, setSelectedOptionGroupIds] = useState<string[]>(
+    initialItem?.modifierGroups.filter((g) => g.options.length > 1).map((g) => g.id) ?? []
+  )
+  type DraftOptionRow = { id?: string; nameVi: string; nameEn: string; price: string }
+  const [showAddOptionGroupForm, setShowAddOptionGroupForm] = useState(false)
+  const [newGroupNameVi, setNewGroupNameVi] = useState("")
+  const [newGroupNameEn, setNewGroupNameEn] = useState("")
+  const [newGroupOptions, setNewGroupOptions] = useState<DraftOptionRow[]>([
+    { nameVi: "", nameEn: "", price: "0" },
+    { nameVi: "", nameEn: "", price: "0" },
+  ])
+  const [optionGroupError, setOptionGroupError] = useState<string | null>(null)
+  const [isSavingOptionGroup, setIsSavingOptionGroup] = useState(false)
+
+  const [editingOptionGroupId, setEditingOptionGroupId] = useState<string | null>(null)
+  const [editGroupNameVi, setEditGroupNameVi] = useState("")
+  const [editGroupNameEn, setEditGroupNameEn] = useState("")
+  const [editGroupOptions, setEditGroupOptions] = useState<DraftOptionRow[]>([])
+  const [editOptionGroupError, setEditOptionGroupError] = useState<string | null>(null)
+
   const [extraGroups, setExtraGroups] = useState<MenuModifierGroup[]>([])
   const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(
     initialItem?.modifierGroups.filter((g) => g.options.length === 1).map((g) => g.id) ?? []
@@ -127,7 +165,9 @@ export function MenuItemForm({
     port
       .getModifierGroups()
       .then((groups) => {
-        if (active) setExtraGroups(groups.filter((g) => g.options.length === 1))
+        if (!active) return
+        setOptionGroups(groups.filter((g) => g.options.length > 1))
+        setExtraGroups(groups.filter((g) => g.options.length === 1))
       })
       .catch(() => {
         // Keep empty extras list if the initial read fails so item editing remains usable.
@@ -166,6 +206,113 @@ export function MenuItemForm({
     setImageFile(null)
     setImagePreviewUrl(null)
     setOwnsPreviewUrl(false)
+  }
+
+  function openOptionGroupEdit(group: MenuModifierGroup) {
+    setEditingOptionGroupId(group.id)
+    setEditGroupNameVi(group.nameVi)
+    setEditGroupNameEn(group.nameEn)
+    setEditGroupOptions(
+      group.options.map((o) => ({
+        id: o.id,
+        nameVi: o.nameVi,
+        nameEn: o.nameEn,
+        price: String(o.priceDelta),
+      }))
+    )
+    setEditOptionGroupError(null)
+  }
+
+  function parseDraftOptionRows(rows: DraftOptionRow[]) {
+    if (rows.length < 2) return null
+    const parsed = rows.map((row) => ({
+      id: row.id,
+      nameVi: row.nameVi.trim(),
+      nameEn: row.nameEn.trim(),
+      priceDelta: Number(row.price),
+    }))
+    if (
+      parsed.some(
+        (row) => !row.nameVi || !row.nameEn || !Number.isFinite(row.priceDelta) || row.priceDelta < 0
+      )
+    ) {
+      return null
+    }
+    return parsed
+  }
+
+  function moveDraftRow(
+    setter: React.Dispatch<React.SetStateAction<DraftOptionRow[]>>,
+    index: number,
+    direction: -1 | 1
+  ) {
+    setter((prev) => {
+      const target = index + direction
+      if (target < 0 || target >= prev.length) return prev
+      const next = [...prev]
+      ;[next[index], next[target]] = [next[target], next[index]]
+      return next
+    })
+  }
+
+  async function handleAddOptionGroup() {
+    const parsedOptions = parseDraftOptionRows(newGroupOptions)
+    if (!newGroupNameVi.trim() || !newGroupNameEn.trim() || !parsedOptions) {
+      setOptionGroupError(t("optionGroupRequiredFieldsError"))
+      return
+    }
+    setOptionGroupError(null)
+    setIsSavingOptionGroup(true)
+    try {
+      const created = await port.createModifierGroup({
+        nameVi: newGroupNameVi.trim(),
+        nameEn: newGroupNameEn.trim(),
+        required: false,
+        options: parsedOptions,
+      })
+      setOptionGroups((prev) => [...prev, created])
+      setSelectedOptionGroupIds((prev) => [...prev, created.id])
+      setNewGroupNameVi("")
+      setNewGroupNameEn("")
+      setNewGroupOptions([
+        { nameVi: "", nameEn: "", price: "0" },
+        { nameVi: "", nameEn: "", price: "0" },
+      ])
+      setShowAddOptionGroupForm(false)
+    } catch {
+      setOptionGroupError(t("optionGroupSaveError"))
+    } finally {
+      setIsSavingOptionGroup(false)
+    }
+  }
+
+  async function handleSaveOptionGroupEdit(group: MenuModifierGroup) {
+    const parsedOptions = parseDraftOptionRows(editGroupOptions)
+    if (!editGroupNameVi.trim() || !editGroupNameEn.trim() || !parsedOptions) {
+      setEditOptionGroupError(t("optionGroupRequiredFieldsError"))
+      return
+    }
+    setEditOptionGroupError(null)
+    setIsSavingOptionGroup(true)
+    try {
+      const updated = await port.updateModifierGroup(group.id, {
+        nameVi: editGroupNameVi.trim(),
+        nameEn: editGroupNameEn.trim(),
+        required: group.required,
+        options: parsedOptions,
+      })
+      setOptionGroups((prev) => prev.map((g) => (g.id === group.id ? updated : g)))
+      setEditingOptionGroupId(null)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : ""
+      setEditOptionGroupError(
+        msg.toLowerCase().includes("referenced") || msg.toLowerCase().includes("in_use")
+          ? t("optionInUseDeleteError")
+          : t("optionGroupSaveError")
+      )
+    } finally {
+      setIsSavingOptionGroup(false)
+    }
   }
 
   async function handleAddExtra() {
@@ -279,7 +426,7 @@ export function MenuItemForm({
         hasSizeOptions,
         imageUrl: finalImageUrl,
       },
-      selectedExtraIds,
+      Array.from(new Set([...selectedOptionGroupIds, ...selectedExtraIds])),
       parsedSizes
     )).finally(() => setIsSaving(false))
   }
@@ -471,23 +618,27 @@ export function MenuItemForm({
       <div className="space-y-1.5">
         <label className="text-xs font-medium text-muted-foreground">{t("iconLabel")}</label>
         <div className="flex gap-2">
-          {ICON_OPTIONS.map((option) => (
-            <button
-              key={option}
-              type="button"
-              onClick={() => setIcon(option)}
-              aria-pressed={icon === option}
-              className={cn(
-                "flex h-10 w-10 items-center justify-center rounded-lg border-2 transition-colors",
-                icon === option ? "border-primary bg-primary/10 text-primary" : "border-input text-muted-foreground"
-              )}
-            >
-              {option === "coffee" && <span className="text-lg">☕</span>}
-              {option === "cup-soda" && <span className="text-lg">🥤</span>}
-              {option === "cookie" && <span className="text-lg">🍪</span>}
-              {option === "milk" && <span className="text-lg">🥛</span>}
-            </button>
-          ))}
+          {ICON_OPTIONS.map(({ value, Icon, label }) => {
+            const active = icon === value
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setIcon(value)}
+                aria-pressed={active}
+                aria-label={label}
+                title={label}
+                className={cn(
+                  "nb-border-sm nb-press-sm flex h-11 w-11 items-center justify-center rounded-xl transition-colors",
+                  active
+                    ? "nb-shadow-sm bg-primary text-primary-foreground"
+                    : "bg-card text-muted-foreground hover:bg-muted hover:text-card-foreground"
+                )}
+              >
+                <Icon className="h-5 w-5" strokeWidth={2.2} />
+              </button>
+            )
+          })}
         </div>
       </div>
 
@@ -591,6 +742,316 @@ export function MenuItemForm({
           <Plus className="h-4 w-4" />
           {t("addSize")}
         </Button>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <label className="text-xs font-medium text-muted-foreground">{t("optionGroupsLabel")}</label>
+          <span className="text-[11px] font-medium text-muted-foreground">{t("optionGroupsHint")}</span>
+        </div>
+        {optionGroupError && (
+          <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{optionGroupError}</p>
+        )}
+        <div className="nb-border-sm space-y-2.5 rounded-lg bg-card p-3">
+          {optionGroups.length === 0 && !showAddOptionGroupForm && (
+            <p className="text-sm text-muted-foreground">{t("noOptionGroupsYet")}</p>
+          )}
+          {optionGroups.map((group) => {
+            const checked = selectedOptionGroupIds.includes(group.id)
+            const isEditingThis = editingOptionGroupId === group.id
+            return (
+              <div key={group.id} className="space-y-2">
+                <div className="flex items-start justify-between gap-3 text-sm">
+                  <label className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedOptionGroupIds((prev) =>
+                          checked ? prev.filter((id) => id !== group.id) : [...prev, group.id]
+                        )
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-input text-primary focus:ring-primary/40"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium text-card-foreground">
+                        {group.nameVi} / {group.nameEn}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {group.options
+                          .map((o) =>
+                            o.priceDelta > 0 ? `${o.nameVi} (+${formatVND(o.priceDelta)})` : o.nameVi
+                          )
+                          .join(" · ")}
+                      </span>
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => (isEditingThis ? setEditingOptionGroupId(null) : openOptionGroupEdit(group))}
+                    aria-label={t("editOptionGroup")}
+                    title={t("editOptionGroup")}
+                    className="rounded-lg p-1.5 text-secondary transition-colors hover:bg-secondary/10"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {isEditingThis && (
+                  <div className="nb-border-sm space-y-2.5 rounded-lg bg-chip p-3">
+                    {editOptionGroupError && (
+                      <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                        {editOptionGroupError}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <Input
+                        value={editGroupNameVi}
+                        onChange={(e) => setEditGroupNameVi(e.target.value)}
+                        placeholder={t("optionGroupNameViPlaceholder")}
+                        className="h-9 bg-card"
+                      />
+                      <Input
+                        value={editGroupNameEn}
+                        onChange={(e) => setEditGroupNameEn(e.target.value)}
+                        placeholder={t("optionGroupNameEnPlaceholder")}
+                        className="h-9 bg-card"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {editGroupOptions.map((opt, idx) => (
+                        <div key={opt.id ?? `edit-opt-${idx}`} className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
+                          <Input
+                            value={opt.nameVi}
+                            onChange={(e) =>
+                              setEditGroupOptions((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, nameVi: e.target.value } : r))
+                              )
+                            }
+                            placeholder={t("optionNameViPlaceholder")}
+                            className="h-9 min-w-0 flex-1 bg-card"
+                          />
+                          <Input
+                            value={opt.nameEn}
+                            onChange={(e) =>
+                              setEditGroupOptions((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, nameEn: e.target.value } : r))
+                              )
+                            }
+                            placeholder={t("optionNameEnPlaceholder")}
+                            className="h-9 min-w-0 flex-1 bg-card"
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            value={opt.price}
+                            onChange={(e) =>
+                              setEditGroupOptions((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, price: e.target.value } : r))
+                              )
+                            }
+                            placeholder={t("extraPricePlaceholder")}
+                            className="h-9 w-24 bg-card"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => moveDraftRow(setEditGroupOptions, idx, -1)}
+                            disabled={idx === 0}
+                            aria-label={t("moveSizeUp")}
+                            className="rounded-lg p-1 text-muted-foreground hover:bg-muted disabled:opacity-30"
+                          >
+                            <ChevronUp className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveDraftRow(setEditGroupOptions, idx, 1)}
+                            disabled={idx === editGroupOptions.length - 1}
+                            aria-label={t("moveSizeDown")}
+                            className="rounded-lg p-1 text-muted-foreground hover:bg-muted disabled:opacity-30"
+                          >
+                            <ChevronDown className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditGroupOptions((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            disabled={editGroupOptions.length <= 2}
+                            aria-label={t("removeOption")}
+                            className="rounded-lg p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          setEditGroupOptions((prev) => [...prev, { nameVi: "", nameEn: "", price: "0" }])
+                        }
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        {t("addOptionRow")}
+                      </Button>
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEditingOptionGroupId(null)}
+                        >
+                          {t("cancel")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => handleSaveOptionGroupEdit(group)}
+                          disabled={isSavingOptionGroup}
+                        >
+                          {t("saveExtra")}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        {showAddOptionGroupForm ? (
+          <div className="nb-border-sm space-y-2.5 rounded-lg bg-chip p-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Input
+                value={newGroupNameVi}
+                onChange={(e) => setNewGroupNameVi(e.target.value)}
+                placeholder={t("optionGroupNameViPlaceholder")}
+                className="h-9 bg-card"
+              />
+              <Input
+                value={newGroupNameEn}
+                onChange={(e) => setNewGroupNameEn(e.target.value)}
+                placeholder={t("optionGroupNameEnPlaceholder")}
+                className="h-9 bg-card"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              {newGroupOptions.map((opt, idx) => (
+                <div key={`new-opt-${idx}`} className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
+                  <Input
+                    value={opt.nameVi}
+                    onChange={(e) =>
+                      setNewGroupOptions((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, nameVi: e.target.value } : r))
+                      )
+                    }
+                    placeholder={t("optionNameViPlaceholder")}
+                    className="h-9 min-w-0 flex-1 bg-card"
+                  />
+                  <Input
+                    value={opt.nameEn}
+                    onChange={(e) =>
+                      setNewGroupOptions((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, nameEn: e.target.value } : r))
+                      )
+                    }
+                    placeholder={t("optionNameEnPlaceholder")}
+                    className="h-9 min-w-0 flex-1 bg-card"
+                  />
+                  <Input
+                    type="number"
+                    min={0}
+                    value={opt.price}
+                    onChange={(e) =>
+                      setNewGroupOptions((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, price: e.target.value } : r))
+                      )
+                    }
+                    placeholder={t("extraPricePlaceholder")}
+                    className="h-9 w-24 bg-card"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => moveDraftRow(setNewGroupOptions, idx, -1)}
+                    disabled={idx === 0}
+                    aria-label={t("moveSizeUp")}
+                    className="rounded-lg p-1 text-muted-foreground hover:bg-muted disabled:opacity-30"
+                  >
+                    <ChevronUp className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveDraftRow(setNewGroupOptions, idx, 1)}
+                    disabled={idx === newGroupOptions.length - 1}
+                    aria-label={t("moveSizeDown")}
+                    className="rounded-lg p-1 text-muted-foreground hover:bg-muted disabled:opacity-30"
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewGroupOptions((prev) => prev.filter((_, i) => i !== idx))}
+                    disabled={newGroupOptions.length <= 2}
+                    aria-label={t("removeOption")}
+                    className="rounded-lg p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setNewGroupOptions((prev) => [...prev, { nameVi: "", nameEn: "", price: "0" }])
+                }
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("addOptionRow")}
+              </Button>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setShowAddOptionGroupForm(false)
+                    setOptionGroupError(null)
+                  }}
+                >
+                  {t("cancel")}
+                </Button>
+                <Button type="button" size="sm" onClick={handleAddOptionGroup} disabled={isSavingOptionGroup}>
+                  {t("confirmAddExtra")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setShowAddOptionGroupForm(true)
+              setOptionGroupError(null)
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            {t("addNewOptionGroup")}
+          </Button>
+        )}
       </div>
 
       <div className="space-y-1.5">

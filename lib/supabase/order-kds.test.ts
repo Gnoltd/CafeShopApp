@@ -239,14 +239,14 @@ describe("createSupabaseTableSettlementAdapter", () => {
     expect(count).toBe(2)
   })
 
-  it("settleOrder routes served dine-in orders with tableId through confirm_table_payment", async () => {
+  it("settleOrder routes served dine-in orders through per-order confirm_order_payment (supporting qr and cash)", async () => {
     const rpc = vi.fn(() => Promise.resolve({ data: 1, error: null }))
     const from = vi.fn()
     const adapter = createSupabaseTableSettlementAdapter({ from, rpc } as unknown as SupabaseClient)
 
-    await adapter.settleOrder({ id: "ord-1", orderType: "dine-in", status: "served", tableId: "table-1" })
+    await adapter.settleOrder({ id: "ord-1", orderType: "dine-in", status: "served", tableId: "table-1" }, "qr")
 
-    expect(rpc).toHaveBeenCalledWith("confirm_table_payment", { p_table_id: "table-1", p_method: "cash" })
+    expect(rpc).toHaveBeenCalledWith("confirm_order_payment", { p_order_id: "ord-1", p_method: "qr" })
     expect(from).not.toHaveBeenCalled()
   })
 

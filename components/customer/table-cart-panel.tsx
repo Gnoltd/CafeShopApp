@@ -137,6 +137,7 @@ export function TableCartPanel({
                   {round.items.map((item, itemIndex) => (
                     <p key={itemIndex} className="text-xs text-muted-foreground">
                       {item.quantity}x {locale === "vi" ? item.nameVi : item.nameEn}
+                      {item.note && <span className="italic"> — {item.note}</span>}
                     </p>
                   ))}
                 </div>

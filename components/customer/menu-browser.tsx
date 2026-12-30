@@ -15,6 +15,7 @@ import { QuickAddPopup } from "@/components/customer/quick-add-popup"
 import { SizeExtrasSheet } from "@/components/shared/size-extras-sheet"
 import { QrScannerOverlay } from "@/components/customer/qr-scanner-overlay"
 import { useGuestActiveTable } from "@/lib/guest-active-table"
+import { addSelectionToActiveTable } from "@/lib/customer-active-table-order"
 import { SegmentedControl } from "@/components/motion/segmented-control"
 import { MenuOrderingNotice } from "@/components/customer/menu-ordering-notice"
 import { StaggerList, StaggerItem } from "@/components/motion/stagger-list"
@@ -81,11 +82,19 @@ export function MenuBrowser({
     setPreviewItem(item)
   }
 
-  // shortcut: the size/extras picked in the preview are not carried over to the
-  // table session; carry them if guests ask for it.
-  function orderFromPreview() {
-    if (activeTable?.qrToken) router.push(`/table/${activeTable.qrToken}`)
-    else setScanning(true)
+  async function orderFromPreview(selection?: MenuItemSelection) {
+    if (!activeTable?.qrToken) {
+      setScanning(true)
+      return
+    }
+    if (selection) {
+      const outcome = await addSelectionToActiveTable(activeTable.qrToken, selection)
+      if (outcome === "rescan_required") {
+        setScanning(true)
+        return
+      }
+    }
+    router.push(`/table/${activeTable.qrToken}`)
   }
 
   function quickAdd(item: MenuItem) {
@@ -129,7 +138,7 @@ export function MenuBrowser({
             <SegmentedControl
               variant="chips"
               layoutId="menu-category-pill"
-              className="md:flex-wrap md:pr-0"
+              className="md:flex-wrap md:pr-1.5"
               value={selectedCategory}
               onChange={setSelectedCategory}
               options={categoryOptions}

@@ -25,7 +25,7 @@ export class D1KdsError extends Error {
 }
 
 const VALID_ITEM_STATUSES: ReadonlySet<string> = new Set(["preparing", "ready", "served"])
-const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set(["cash", "stripe", "vnpay"])
+const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set(["cash", "qr", "stripe", "vnpay"])
 
 type D1OrderQueryRow = {
   id: string
@@ -37,6 +37,7 @@ type D1OrderQueryRow = {
   payment_method: RealPaymentMethod | null
   total: number
   created_at: string
+  paid_at: string | null
 }
 
 type D1OrderItemQueryRow = {
@@ -124,6 +125,7 @@ async function hydrateOrders(db: D1Database, orderRows: D1OrderQueryRow[]): Prom
     paymentStatus: row.payment_status,
     paymentMethod: row.payment_method,
     createdAt: Date.parse(row.created_at),
+    paidAt: row.paid_at ? Date.parse(row.paid_at) : undefined,
     items: itemsByOrder.get(row.id) ?? [],
     total: row.total,
   }))
@@ -133,7 +135,7 @@ export async function getD1KitchenOrders(db: D1Database): Promise<KdsOrderRow[]>
   const res = await db
     .prepare(
       `SELECT o.id, o.order_type, o.table_id, t.table_number, o.status,
-              o.payment_status, o.payment_method, o.total, o.created_at
+              o.payment_status, o.payment_method, o.total, o.created_at, o.paid_at
        FROM orders o
        LEFT JOIN tables t ON t.id = o.table_id
        WHERE o.status IN ('paid', 'preparing', 'ready', 'served')
@@ -147,7 +149,7 @@ export async function getD1PendingPaymentOrders(db: D1Database): Promise<KdsOrde
   const res = await db
     .prepare(
       `SELECT o.id, o.order_type, o.table_id, t.table_number, o.status,
-              o.payment_status, o.payment_method, o.total, o.created_at
+              o.payment_status, o.payment_method, o.total, o.created_at, o.paid_at
        FROM orders o
        LEFT JOIN tables t ON t.id = o.table_id
        WHERE o.payment_method = 'cash'
@@ -156,6 +158,58 @@ export async function getD1PendingPaymentOrders(db: D1Database): Promise<KdsOrde
        ORDER BY o.created_at ASC`
     )
     .all<D1OrderQueryRow>()
+  return hydrateOrders(db, res.results ?? [])
+}
+
+/**
+ * Staff accepts a new ticket ("Mới" -> "Đang pha"): moves only a still-new (`paid`)
+ * order to `preparing` without touching item statuses. Idempotent.
+ */
+export async function confirmD1KitchenOrder(db: D1Database, orderId: string): Promise<void> {
+  const id = orderId.trim()
+  if (!id) {
+    throw new D1KdsError("invalid_order_id", "Order ID is required.", 400)
+  }
+  await db
+    .prepare(
+      `UPDATE orders
+       SET status = 'preparing',
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ? AND status = 'paid'`
+    )
+    .bind(id)
+    .run()
+}
+
+/**
+ * Paid orders settled within [fromIso, toIso) (by paid_at, falling back to created_at)
+ * for the /admin/revenue report.
+ */
+export async function getD1PaidOrders(
+  db: D1Database,
+  fromIso: string,
+  toIso: string
+): Promise<KdsOrderRow[]> {
+  const fromMs = Date.parse(fromIso)
+  const toMs = Date.parse(toIso)
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs) {
+    throw new D1KdsError("invalid_range", "Valid from and to ISO timestamps are required.", 400)
+  }
+
+  const res = await db
+    .prepare(
+      `SELECT o.id, o.order_type, o.table_id, t.table_number, o.status,
+              o.payment_status, o.payment_method, o.total, o.created_at, o.paid_at
+       FROM orders o
+       LEFT JOIN tables t ON t.id = o.table_id
+       WHERE o.payment_status = 'paid'
+         AND COALESCE(o.paid_at, o.created_at) >= ?
+         AND COALESCE(o.paid_at, o.created_at) < ?
+       ORDER BY COALESCE(o.paid_at, o.created_at) DESC`
+    )
+    .bind(new Date(fromMs).toISOString(), new Date(toMs).toISOString())
+    .all<D1OrderQueryRow>()
+
   return hydrateOrders(db, res.results ?? [])
 }
 
@@ -194,6 +248,7 @@ export async function confirmD1TablePayment(
       `UPDATE orders
        SET payment_method = ?,
            payment_status = 'paid',
+           paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE table_id = ? AND payment_status = 'pending'`
     )
@@ -201,6 +256,147 @@ export async function confirmD1TablePayment(
     .run()
 
   return res.meta?.changes ?? 0
+}
+
+/**
+ * Per-order settlement for KDS ("Sẵn sàng" -> QR / Tiền mặt).
+ * Marks ONLY the specified order as paid with the chosen method and stamps paid_at.
+ * The existing trg_orders_complete_when_served_and_paid trigger auto-completes the order
+ * and closes the table session / flips table to cleaning only once the last active order finishes.
+ */
+export async function confirmD1OrderPayment(
+  db: D1Database,
+  orderId: string,
+  method: RealPaymentMethod = "cash"
+): Promise<number> {
+  if (!VALID_PAYMENT_METHODS.has(method)) {
+    throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
+  }
+  const id = orderId.trim()
+  if (!id) {
+    throw new D1KdsError("invalid_order_id", "Order ID is required.", 400)
+  }
+
+  const res = await db
+    .prepare(
+      `UPDATE orders
+       SET payment_method = ?,
+           payment_status = 'paid',
+           paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ? AND payment_status = 'pending'`
+    )
+    .bind(method, id)
+    .run()
+
+  return res.meta?.changes ?? 0
+}
+
+/**
+ * Consolidates one or more unpaid orders from the same table into a single
+ * primary order (earliest created_at) and marks it paid with the chosen method.
+ * Moves all order_items and table_round_submissions onto the primary order,
+ * sums subtotal/discount/tax/total, deletes empty secondary shells, and triggers
+ * auto-completion + table session closing once no other active orders remain.
+ */
+export async function confirmD1ConsolidatedOrderPayment(
+  db: D1Database,
+  orderIds: string[],
+  method: RealPaymentMethod = "cash"
+): Promise<{ primaryOrderId: string; mergedCount: number }> {
+  if (!VALID_PAYMENT_METHODS.has(method)) {
+    throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
+  }
+
+  const uniqueIds = Array.from(new Set(orderIds.map((id) => id.trim()).filter((id) => id.length > 0)))
+  if (uniqueIds.length === 0) {
+    throw new D1KdsError("invalid_order_id", "At least one order ID is required.", 400)
+  }
+
+  if (uniqueIds.length === 1) {
+    const updated = await confirmD1OrderPayment(db, uniqueIds[0]!, method)
+    return { primaryOrderId: uniqueIds[0]!, mergedCount: updated }
+  }
+
+  const placeholders = uniqueIds.map(() => "?").join(", ")
+  const rowsRes = await db
+    .prepare(
+      `SELECT id, table_id, subtotal, discount_amount, tax_amount, total, created_at
+       FROM orders
+       WHERE id IN (${placeholders}) AND payment_status = 'pending'
+       ORDER BY created_at ASC, rowid ASC`
+    )
+    .bind(...uniqueIds)
+    .all<{
+      id: string
+      table_id: string | null
+      subtotal: number
+      discount_amount: number
+      tax_amount: number
+      total: number
+      created_at: string
+    }>()
+
+  const rows = rowsRes.results ?? []
+  if (rows.length === 0) {
+    return { primaryOrderId: uniqueIds[0]!, mergedCount: 0 }
+  }
+
+  const primary = rows[0]!
+  const secondaries = rows.slice(1)
+
+  if (secondaries.length > 0) {
+    if (!primary.table_id || secondaries.some((row) => row.table_id !== primary.table_id)) {
+      throw new D1KdsError(
+        "cross_table_merge",
+        "Only unpaid orders from the same table can be merged.",
+        400
+      )
+    }
+
+    const totalSubtotal = rows.reduce((sum, r) => sum + r.subtotal, 0)
+    const totalDiscount = rows.reduce((sum, r) => sum + r.discount_amount, 0)
+    const totalTax = rows.reduce((sum, r) => sum + r.tax_amount, 0)
+    const grandTotal = rows.reduce((sum, r) => sum + r.total, 0)
+    const secondaryIds = secondaries.map((r) => r.id)
+    const secPlaceholders = secondaryIds.map(() => "?").join(", ")
+
+    await db.batch([
+      db
+        .prepare(`UPDATE order_items SET order_id = ? WHERE order_id IN (${secPlaceholders})`)
+        .bind(primary.id, ...secondaryIds),
+      db
+        .prepare(`UPDATE table_round_submissions SET order_id = ? WHERE order_id IN (${secPlaceholders})`)
+        .bind(primary.id, ...secondaryIds),
+      db
+        .prepare(
+          `UPDATE orders
+           SET subtotal = ?,
+               discount_amount = ?,
+               tax_amount = ?,
+               total = ?,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ?`
+        )
+        .bind(totalSubtotal, totalDiscount, totalTax, grandTotal, primary.id),
+      db.prepare(`DELETE FROM orders WHERE id IN (${secPlaceholders})`).bind(...secondaryIds),
+      db
+        .prepare(
+          `UPDATE orders
+           SET payment_method = ?,
+               payment_status = 'paid',
+               paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ? AND payment_status = 'pending'`
+        )
+        .bind(method, primary.id),
+    ])
+
+    return { primaryOrderId: primary.id, mergedCount: rows.length }
+  }
+
+  const updated = await confirmD1OrderPayment(db, primary.id, method)
+  return { primaryOrderId: primary.id, mergedCount: updated }
 }
 
 export async function confirmD1ServedPayment(
@@ -216,6 +412,7 @@ export async function confirmD1ServedPayment(
       `UPDATE orders
        SET payment_method = ?,
            payment_status = 'paid',
+           paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE id = ? AND status = 'served' AND payment_status = 'pending'`
     )
@@ -229,6 +426,7 @@ export async function confirmD1CashPayment(db: D1Database, orderId: string): Pro
       `UPDATE orders
        SET status = 'paid',
            payment_status = 'paid',
+           paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE id = ?`
     )

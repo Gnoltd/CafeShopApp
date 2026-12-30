@@ -41,7 +41,8 @@
     "adminSubtitle": "System admin",
     "operationsNav": "Operations navigation",
     "guestHome": "Guest home & menu",
-    "openMenu": "Open menu"
+    "openMenu": "Open menu",
+    "revenue": "Revenue"
   },
   "Auth": {
     "login": "Log In",
@@ -115,7 +116,9 @@
     "scanToOrder": "Scan the table's QR code to order",
     "orderNow": "Order",
     "orderAtTable": "Order at Table {number}",
-    "scanAndOrder": "Scan QR to order"
+    "scanAndOrder": "Scan QR to order",
+    "noteLabel": "Note (optional)",
+    "notePlaceholder": "e.g. Less ice, no straw, serve later..."
   },
   "TableLanding": {
     "invalidTitle": "Invalid Table Code",
@@ -201,7 +204,19 @@
     "confirmCashReceived": "Confirm Cash Received",
     "inventoryTooltip": "Not implemented yet — Inventory is manager/admin-only",
     "notificationsTooltip": "Not implemented yet — no notification system",
-    "settingsTooltip": "Not implemented yet — no staff settings page"
+    "settingsTooltip": "Not implemented yet — no staff settings page",
+    "confirmOrder": "Confirm order",
+    "undoTick": "Undo",
+    "autoReadyHint": "Tick every item to move it to Ready",
+    "confirmComplete": "Mark complete",
+    "collectPayment": "Collect payment · {total}",
+    "payQr": "QR",
+    "payCash": "Cash",
+    "cancel": "Cancel",
+    "confirmUnsupported": "The server does not support confirming orders yet. Please tell an admin.",
+    "servePayLater": "Served · Pay later",
+    "mergedRoundsBadge": "{count} rounds merged",
+    "awaitingPaymentBadge": "Awaiting payment"
   },
   "AdminMenu": {
     "availableCount": "{count} items on sale",
@@ -251,6 +266,20 @@
     "removeSize": "Remove size",
     "addSize": "Add Size",
     "sizeRequiredFieldsError": "Each size needs a name and a valid price.",
+    "optionGroupsLabel": "Per-Item Option Groups (Sweetness, Milk...)",
+    "optionGroupsHint": "Toggle or edit option groups for this item",
+    "noOptionGroupsYet": "No option groups available yet.",
+    "editOptionGroup": "Edit option group",
+    "addNewOptionGroup": "Add New Option Group",
+    "optionGroupNameViPlaceholder": "Group name (VI, e.g. Lượng Đá)",
+    "optionGroupNameEnPlaceholder": "Group name (EN, e.g. Ice Level)",
+    "optionNameViPlaceholder": "Option (VI, e.g. Ít đá)",
+    "optionNameEnPlaceholder": "Option (EN, e.g. Less Ice)",
+    "addOptionRow": "Add option",
+    "removeOption": "Remove option",
+    "optionGroupRequiredFieldsError": "Enter group names and at least 2 valid options (VI, EN, price ≥ 0).",
+    "optionGroupSaveError": "Failed to save option group. Please try again.",
+    "optionInUseDeleteError": "Cannot remove an option already used in past orders — rename it instead.",
     "extrasLabel": "Extras",
     "noExtrasYet": "No extras yet.",
     "addNewExtra": "+ Add New Extra",
@@ -361,5 +390,35 @@
     "loading": "Loading…",
     "loadError": "Couldn't load settings — please try again.",
     "saveError": "Couldn't save settings — please try again."
+  },
+  "AdminRevenue": {
+    "title": "Revenue",
+    "subtitle": "Collected payments by day and method",
+    "rangeToday": "Today",
+    "range7": "7 days",
+    "range30": "30 days",
+    "totalRevenue": "Total revenue",
+    "cash": "Cash",
+    "qr": "QR",
+    "otherMethod": "Other",
+    "orderCount": "Orders",
+    "avgPerOrder": "Avg / order",
+    "dailyChart": "Revenue by day",
+    "topItems": "Top items",
+    "transactions": "Transactions",
+    "colTime": "Time",
+    "colOrder": "Order",
+    "colTable": "Table",
+    "colItems": "Items",
+    "colMethod": "Method",
+    "colAmount": "Amount",
+    "qtySold": "{count} sold",
+    "exportCsv": "Export CSV",
+    "empty": "No transactions in this range.",
+    "loading": "Loading…",
+    "loadError": "Could not load revenue.",
+    "prev": "Prev",
+    "next": "Next",
+    "showing": "Showing {from}–{to} of {total}"
   }
 }
