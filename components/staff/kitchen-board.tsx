@@ -60,6 +60,15 @@ export function itemOptionsText(item: KdsOrder["items"][number], locale: string)
   return parts.join(" · ")
 }
 
+function ticketsFor(orders: KdsOrder[], status: KdsStatus) {
+  return orders.filter(
+    (order) =>
+      order.status === status ||
+      (status === "paid" && order.status === "pending_payment") ||
+      (status === "ready" && order.status === "served")
+  )
+}
+
 export function KitchenBoard({
   orders,
   now,
@@ -83,22 +92,18 @@ export function KitchenBoard({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <SegmentedControl
-        variant="tabs"
-        layoutId="kds-mobile-columns"
-        className="mb-3 md:hidden"
-        value={mobileColumn}
-        onChange={setMobileColumn}
-        options={COLUMNS.map(({ status, key }) => ({ value: status, label: t(key) }))}
-      />
+      <div className="shrink-0 border-y-2 border-ink bg-background px-4 py-2 md:hidden">
+        <SegmentedControl
+          variant="tabs"
+          layoutId="kds-mobile-columns"
+          value={mobileColumn}
+          onChange={setMobileColumn}
+          options={COLUMNS.map(({ status, key }) => ({ value: status, label: t(key), badge: ticketsFor(orders, status).length }))}
+        />
+      </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-3">
         {COLUMNS.map((column, index) => {
-          const tickets = orders.filter(
-            (order) =>
-              order.status === column.status ||
-              (column.status === "paid" && order.status === "pending_payment") ||
-              (column.status === "ready" && order.status === "served")
-          )
+          const tickets = ticketsFor(orders, column.status)
           return (
             <section
               key={column.status}
@@ -108,12 +113,12 @@ export function KitchenBoard({
                 mobileColumn === column.status ? "flex" : "hidden md:flex"
               )}
             >
-              <header className="flex shrink-0 items-center gap-2.5 border-b-[2.5px] border-ink bg-chip px-4 py-3">
+              <header className="hidden shrink-0 items-center gap-2.5 border-b-[2.5px] border-ink bg-chip px-4 py-3 md:flex">
                 <span className={cn("size-2.5 rounded-sm", column.dot)} />
                 <h2 className="flex-1 text-[13px] font-extrabold">{t(column.key)}</h2>
                 <span className="nb-border-sm rounded-full bg-card px-2 py-0.5 text-xs font-extrabold">{tickets.length}</span>
               </header>
-              <div className="kds-col flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5">
+              <div className="kds-col flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-3 pb-4 md:gap-3 md:p-3.5">
                 {tickets.length === 0 && (
                   <div className="flex flex-col items-center gap-2 rounded-xl border-[2.5px] border-dashed border-border px-4 py-7 text-center text-xs font-bold text-muted-foreground">
                     <Coffee className="size-6" />
@@ -168,10 +173,10 @@ function Ticket({
   const regressTarget = regressTargetFor(order)
 
   return (
-    <article className="nb-border nb-shadow-sm flex flex-col gap-3 rounded-xl bg-card p-3">
+    <article className="nb-border nb-shadow flex flex-col gap-3 rounded-xl bg-card p-3.5 md:p-3 md:shadow-[2px_2px_0_var(--ink)]">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <p className="text-[17px] leading-none font-extrabold">#{formatOrderId(order.id)}</p>
+          <p className="text-[22px] leading-none font-extrabold tabular-nums md:text-[17px]">#{formatOrderId(order.id)}</p>
           <div className="mt-1.5 flex items-center gap-1.5">
             <span
               className={cn(
@@ -217,17 +222,17 @@ function Ticket({
                 type="button"
                 onClick={() => onAdvanceItem(order.id, item.id)}
                 disabled={done || order.status === "pending_payment" || isItemPending(order.id, item.id)}
-                className="flex items-start gap-2 text-left disabled:pointer-events-none"
+                className="nb-border-sm flex min-h-12 items-start gap-2.5 rounded-xl bg-muted p-2.5 text-left disabled:pointer-events-none md:min-h-0 md:gap-2 md:rounded-none md:border-0 md:bg-transparent md:p-0"
               >
                 <span
                   className={cn(
-                    "nb-border-sm mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[5px]",
+                    "nb-border-sm mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md md:size-5 md:rounded-[5px]",
                     done ? "bg-success text-white" : "bg-card"
                   )}
                 >
                   {done && <Check className="size-3" />}
                 </span>
-                <span className={cn("min-w-0 flex-1 text-sm font-extrabold leading-tight", done && "text-muted-foreground line-through")}>
+                <span className={cn("min-w-0 flex-1 text-[15px] font-bold leading-snug md:text-sm md:font-extrabold md:leading-tight", done && "text-muted-foreground line-through")}>
                   {item.quantity}× {locale === "vi" ? item.nameVi : item.nameEn}
                   {optionsText && (
                     <span className="mt-0.5 block text-[11px] font-semibold text-muted-foreground no-underline">{optionsText}</span>
@@ -261,7 +266,7 @@ function Ticket({
               disabled={isItemPending(order.id, regressTarget.id)}
               aria-label={t("undoItem")}
               title={t("undoItem")}
-              className="nb-border nb-shadow-sm nb-press flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-card text-muted-foreground disabled:opacity-40"
+              className="nb-border nb-shadow-sm nb-press flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-card text-muted-foreground disabled:opacity-40 md:h-10 md:w-10 md:rounded-lg"
             >
               <CornerUpLeft className="size-4" />
             </button>
@@ -269,7 +274,7 @@ function Ticket({
           <button
             type="button"
             onClick={() => onHandOver(order.id)}
-            className="nb-border nb-shadow nb-press h-10 flex-1 rounded-lg bg-success text-xs font-extrabold uppercase tracking-wide text-white"
+            className="nb-border nb-shadow nb-press h-12 flex-1 rounded-xl bg-success text-sm font-extrabold uppercase tracking-wider text-white md:h-10 md:rounded-lg md:text-xs md:tracking-wide"
           >
             {t("markServed")}
           </button>
@@ -288,7 +293,7 @@ function Ticket({
           disabled={isItemPending(order.id, regressTarget.id)}
           aria-label={t("undoItem")}
           title={t("undoItem")}
-          className="nb-border nb-shadow-sm nb-press flex h-10 w-10 shrink-0 items-center justify-center self-start rounded-lg bg-card text-muted-foreground disabled:opacity-40"
+          className="nb-border nb-shadow-sm nb-press flex h-12 w-12 shrink-0 items-center justify-center self-start rounded-xl bg-card text-muted-foreground disabled:opacity-40 md:h-10 md:w-10 md:rounded-lg"
         >
           <CornerUpLeft className="size-4" />
         </button>

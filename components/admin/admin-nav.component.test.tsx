@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { AdminSidebar } from "./admin-sidebar"
 import { AdminMobileHeader } from "./admin-mobile-header"
@@ -110,7 +110,7 @@ describe("StaffOrdersLayoutClient operations tab switcher", () => {
       </StaffOrdersLayoutClient>
     )
 
-    const hrefs = screen.getAllByRole("link").map((el) => el.getAttribute("href"))
+    const hrefs = within(screen.getByRole("navigation", { name: "Nav.operationsNav" })).getAllByRole("link").map((el) => el.getAttribute("href"))
     expect(hrefs).toEqual(["/staff/orders", "/staff/tables"])
     expect(hrefs).not.toContain("/staff/pos")
     expect(hrefs).not.toContain("/admin/dashboard")
@@ -122,7 +122,7 @@ describe("StaffOrdersLayoutClient operations tab switcher", () => {
         <div>KDS</div>
       </StaffOrdersLayoutClient>
     )
-    expect(screen.getAllByRole("link").map((el) => el.getAttribute("href"))).toEqual([
+    expect(within(screen.getByRole("navigation", { name: "Nav.operationsNav" })).getAllByRole("link").map((el) => el.getAttribute("href"))).toEqual([
       "/staff/orders",
       "/staff/tables",
       "/admin/menu",
@@ -133,7 +133,7 @@ describe("StaffOrdersLayoutClient operations tab switcher", () => {
         <div>KDS</div>
       </StaffOrdersLayoutClient>
     )
-    expect(screen.getAllByRole("link").map((el) => el.getAttribute("href"))).toEqual([
+    expect(within(screen.getByRole("navigation", { name: "Nav.operationsNav" })).getAllByRole("link").map((el) => el.getAttribute("href"))).toEqual([
       "/staff/orders",
       "/staff/tables",
       "/admin/menu",

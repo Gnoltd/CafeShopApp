@@ -168,7 +168,7 @@ describe("TablesOperationsView (Seam 2: real KitchenOrdersProvider & TableSettle
       </KitchenOrdersProvider>
     )
 
-    const serveButton = await screen.findByRole("button", { name: "KitchenDisplay.markServed" })
+    const serveButton = await screen.findByRole("button", { name: "AdminTables.serveReadyItems" })
     fireEvent.click(serveButton)
     fireEvent.click(serveButton)
 
@@ -181,7 +181,7 @@ describe("TablesOperationsView (Seam 2: real KitchenOrdersProvider & TableSettle
     })
 
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "KitchenDisplay.markServed" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "AdminTables.serveReadyItems" })).not.toBeInTheDocument()
     })
   })
 

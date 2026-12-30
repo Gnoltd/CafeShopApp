@@ -87,17 +87,14 @@ export function TableOrderingSession({
         </div>
       )}
 
-      <div className="px-4 pt-4 sm:px-6">
+      <div className="px-3.5 pt-3 sm:px-6">
         <SegmentedControl
           layoutId="table-session-tab-pill"
           value={tab}
           onChange={setTab}
           options={[
             { value: "menu" as const, label: t("menuTabLabel") },
-            {
-              value: "order" as const,
-              label: `${t("orderTabLabel")}${session.cartItems.length > 0 ? ` (${session.cartItems.length})` : ""}`,
-            },
+            { value: "order" as const, label: t("orderTabLabel"), badge: session.cartItems.length },
           ]}
         />
       </div>

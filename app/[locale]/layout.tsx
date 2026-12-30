@@ -88,10 +88,12 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        {/* Light by default (the Stitch redesign is light-only); dark only once
+            someone picks it with ThemeToggle — the OS preference is ignored. */}
         <script
           nonce={nonce}
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("phadincafe-theme");var d=t?t==="dark":window.matchMedia("(prefers-color-scheme: dark)").matches;if(d)document.documentElement.classList.add("dark");}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem("phadincafe-theme");var d=t==="dark";if(d)document.documentElement.classList.add("dark");}catch(e){}})();`,
           }}
         />
       </head>

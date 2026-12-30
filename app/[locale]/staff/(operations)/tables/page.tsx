@@ -7,7 +7,7 @@ import { TablesOperationsView } from "@/components/staff/tables-operations-view"
 export default async function StaffTablesPage() {
   const t = await getTranslations("Staff")
   return (
-    <div className="h-full overflow-y-auto p-4">
+    <div className="h-full overflow-hidden">
       <h1 className="sr-only">{t("tablesTitle")}</h1>
       <TablesOperationsView />
     </div>

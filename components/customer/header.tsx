@@ -1,15 +1,15 @@
 "use client"
 
 import { motion } from "framer-motion"
-import { Coffee, ChevronLeft, Home, UtensilsCrossed } from "lucide-react"
+import { Coffee, ArrowLeft } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Link, usePathname, useRouter } from "@/i18n/navigation"
 import { cn } from "@/lib/utils"
 import { useHeaderActionsClearance } from "@/hooks/useHeaderActionsClearance"
 
 const DESKTOP_NAV = [
-  { href: "/", labelKey: "home", icon: Home },
-  { href: "/menu", labelKey: "menu", icon: UtensilsCrossed },
+  { href: "/", labelKey: "home" },
+  { href: "/menu", labelKey: "menu" },
 ] as const
 
 export function CustomerHeader({ showBack = false }: { showBack?: boolean }) {
@@ -24,7 +24,7 @@ export function CustomerHeader({ showBack = false }: { showBack?: boolean }) {
   const actionsClearance = useHeaderActionsClearance()
 
   return (
-    <header className="sticky top-0 z-40 border-b bg-card/95 backdrop-blur-sm">
+    <header className="sticky top-0 z-40 border-b-2 border-ink bg-background">
       <div
         className="mx-auto flex h-14 max-w-7xl items-center gap-2 pl-4 md:h-16"
         style={{ paddingRight: actionsClearance }}
@@ -34,49 +34,46 @@ export function CustomerHeader({ showBack = false }: { showBack?: boolean }) {
           <button
             type="button"
             onClick={() => router.back()}
-            className="-ml-1.5 mr-1 flex h-10 w-10 shrink-0 items-center justify-center md:hidden"
+            className="-ml-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-muted md:hidden"
             aria-label={tCustomer("back")}
           >
-            <ChevronLeft className="h-5 w-5 text-muted-foreground" />
+            <ArrowLeft className="h-6 w-6 text-card-foreground" />
           </button>
         )}
 
         {/* Logo */}
-        <Link href="/" className="flex min-w-0 items-center gap-2">
-          <Coffee className="h-5 w-5 shrink-0 text-primary" />
-          <span className="truncate font-semibold text-primary">{t("name")}</span>
+        <Link href="/" className="flex min-w-0 items-center gap-2 md:gap-2.5">
+          <span className="flex shrink-0 items-center justify-center text-primary md:border-[2.5px] md:border-ink md:shadow-[2px_2px_0_var(--ink)] md:h-10 md:w-10 md:rounded-xl md:bg-primary md:text-primary-foreground">
+            <Coffee className="h-6 w-6 md:h-5 md:w-5" />
+          </span>
+          <span className="truncate text-xl font-extrabold tracking-tight text-primary md:text-lg">{t("name")}</span>
         </Link>
 
-        {/* Spacer */}
-        <div className="flex-1" />
-
         {/* Desktop navigation — hidden on mobile */}
-        <nav className="hidden items-center gap-1 md:flex">
+        <nav className="ml-10 hidden items-center gap-7 md:flex">
           {DESKTOP_NAV.map((item) => {
             const isActive =
               item.href === "/"
                 ? pathname === "/"
                 : pathname === item.href || pathname.startsWith(`${item.href}/`)
-            const Icon = item.icon
 
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "relative flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                  "relative flex items-center pb-1 text-sm transition-colors",
                   isActive
-                    ? "text-primary"
+                    ? "font-bold text-primary"
                     : "text-muted-foreground hover:text-card-foreground"
                 )}
               >
-                <Icon className="h-4 w-4" />
                 <span>{tNav(item.labelKey)}</span>
                 {/* Active indicator underline */}
                 {isActive && (
                   <motion.span
                     layoutId="header-nav-active"
-                    className="absolute inset-x-1 -bottom-[9px] h-0.5 rounded-full bg-primary md:-bottom-[9px]"
+                    className="absolute inset-x-0 -bottom-0.5 h-0.5 bg-primary"
                     transition={{ type: "spring", stiffness: 300, damping: 22 }}
                   />
                 )}
@@ -84,6 +81,7 @@ export function CustomerHeader({ showBack = false }: { showBack?: boolean }) {
             )
           })}
         </nav>
+        <div className="flex-1" />
       </div>
     </header>
   )

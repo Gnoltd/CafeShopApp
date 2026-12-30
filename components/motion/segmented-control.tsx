@@ -1,6 +1,5 @@
 "use client"
 
-import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 
 export type SegmentOption<T extends string> = {
@@ -8,27 +7,26 @@ export type SegmentOption<T extends string> = {
   label: string
   disabled?: boolean
   title?: string
+  badge?: number
 }
 
 const VARIANT_STYLES = {
   tabs: {
-    container: "nb-border-sm flex gap-1 rounded-lg bg-muted p-1",
-    option: "relative flex-1 rounded-md py-3 text-sm font-bold transition-colors",
-    activeText: "text-card-foreground",
-    inactiveText: "text-muted-foreground",
-    pill: "nb-border-sm absolute inset-0 rounded-md bg-card",
+    // Stitch redesign: separate bordered buttons; the active one fills brick red.
+    container: "grid auto-cols-fr grid-flow-col gap-2.5",
+    option:
+      "nb-border nb-press relative inline-flex h-11 duration-200 items-center justify-center gap-1.5 rounded-xl bg-card px-3 text-sm font-bold transition-colors",
+    activeText: "nb-shadow-sm bg-primary text-primary-foreground",
+    inactiveText: "text-card-foreground hover:bg-muted",
   },
   chips: {
     // min-h-11 (44px): the un-bumped py-2 chip only reached ~36px tall,
     // below the WCAG 2.5.5/Apple HIG 44x44 touch-target minimum.
-    container: "flex gap-2 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+    container: "flex gap-2 overflow-x-auto pt-0.5 pb-1.5 pr-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
     option:
-      "nb-border-sm relative inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-muted px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors",
-    activeText: "text-primary-foreground",
-    inactiveText: "text-muted-foreground hover:bg-accent/40",
-    // -inset-0.5 = the chip's own 2px border: the pill sits exactly on top of
-    // it instead of drawing a second border inside it (the old double ring).
-    pill: "nb-border-sm absolute -inset-0.5 rounded-full bg-primary",
+      "nb-border nb-press relative inline-flex min-h-11 duration-200 shrink-0 items-center justify-center gap-1.5 rounded-full bg-muted px-4 py-2 text-sm font-bold whitespace-nowrap transition-colors",
+    activeText: "nb-shadow-sm bg-primary text-primary-foreground",
+    inactiveText: "text-card-foreground hover:bg-accent/40",
   },
 } as const
 
@@ -36,13 +34,13 @@ export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
-  layoutId,
   variant = "tabs",
   className,
 }: {
   options: SegmentOption<T>[]
   value: T
   onChange: (value: T) => void
+  /** Unused since the fill cross-fades instead of sliding (the spring overshot across the gaps); kept so call sites don't change. */
   layoutId: string
   variant?: "tabs" | "chips"
   className?: string
@@ -57,6 +55,7 @@ export function SegmentedControl<T extends string>({
             key={option.value}
             type="button"
             disabled={option.disabled}
+            aria-pressed={isActive}
             title={option.title}
             onClick={() => !option.disabled && onChange(option.value)}
             className={cn(
@@ -65,14 +64,12 @@ export function SegmentedControl<T extends string>({
               option.disabled && "opacity-50"
             )}
           >
-            {isActive && (
-              <motion.span
-                layoutId={layoutId}
-                className={styles.pill}
-                transition={{ type: "spring", stiffness: 300, damping: 22 }}
-              />
-            )}
             <span className="relative">{option.label}</span>
+            {option.badge !== undefined && option.badge > 0 && (
+              <span className="relative inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-secondary px-1.5 text-[11px] font-extrabold text-secondary-foreground">
+                {option.badge}
+              </span>
+            )}
           </button>
         )
       })}

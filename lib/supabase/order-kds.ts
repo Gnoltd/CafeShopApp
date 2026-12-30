@@ -15,6 +15,8 @@ export type KdsOrderItemRow = {
   nameVi: string
   nameEn: string
   quantity: number
+  /** Per-unit price at order time; optional so older fixtures still type-check. */
+  unitPrice?: number
   note: string | null
   status: OrderItemStatus
   sizeName: string | null
@@ -48,6 +50,7 @@ function mapKdsRow(row: OrderRow): KdsOrderRow {
       nameVi: oi.menu_items.name_vi,
       nameEn: oi.menu_items.name_en,
       quantity: oi.quantity,
+      unitPrice: oi.unit_price,
       note: oi.note,
       status: oi.status,
       sizeName: oi.menu_item_sizes?.name ?? null,

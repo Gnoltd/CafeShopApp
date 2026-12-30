@@ -61,6 +61,7 @@ vi.mock("lucide-react", () => ({
   Search: () => <span>Search</span>,
   Plus: () => <span>Plus</span>,
   Ban: () => <span>Ban</span>,
+  ShoppingBag: () => <span>ShoppingBag</span>,
 }))
 
 const categories: MenuCategory[] = []

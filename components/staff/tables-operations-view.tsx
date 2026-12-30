@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import QRCode from "qrcode"
 import {
@@ -11,15 +11,12 @@ import {
   Pencil,
   Check,
   X,
-  Grid2x2,
-  CircleCheck,
-  User,
-  ScanLine,
-  Utensils,
-  Wallet,
+  ConciergeBell,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { ConfirmDialog } from "@/components/ui/dialog"
+import { ConfirmDialog, DialogTitle } from "@/components/ui/dialog"
+import { BottomSheet } from "@/components/motion/bottom-sheet"
+import { AnimatePresence, MotionConfig, motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { useTables } from "@/hooks/useTables"
 import { useKitchenOrders } from "@/hooks/useKitchenOrders"
@@ -30,6 +27,8 @@ import {
 } from "@/hooks/useTableSettlement"
 import { ConfirmCashPayment } from "@/components/staff/confirm-cash-payment"
 import { TableForm } from "@/components/staff/table-form"
+import { SegmentedControl } from "@/components/motion/segmented-control"
+import { formatVND } from "@/lib/format"
 
 // Staff "Operations" area, Tables tab (Task 16 merge): table list + binary
 // open-session badge + "Xác nhận đã thu tiền"/"Served" actions (moved
@@ -38,7 +37,25 @@ import { TableForm } from "@/components/staff/table-form"
 // components/admin/tables-management.tsx + table-form.tsx). Reachable by
 // staff|manager|admin alike (previously CRUD was manager/admin-only under
 // /admin/tables) -- see app/[locale]/staff/tables/page.tsx.
+const TABLET_QUERY = "(min-width: 768px)"
+
+// Tablet+ shows the detail panel inline; phones get a modal bottom sheet.
+// Defaults to tablet when matchMedia is unavailable (server, jsdom).
+function useIsTabletUp() {
+  return useSyncExternalStore(
+    (onChange) => {
+      if (typeof window.matchMedia !== "function") return () => {}
+      const query = window.matchMedia(TABLET_QUERY)
+      query.addEventListener("change", onChange)
+      return () => query.removeEventListener("change", onChange)
+    },
+    () => (typeof window.matchMedia === "function" ? window.matchMedia(TABLET_QUERY).matches : true),
+    () => true
+  )
+}
+
 export function TablesOperationsView() {
+  const isTabletUp = useIsTabletUp()
   const locale = useLocale()
   const t = useTranslations("AdminTables")
   const tKds = useTranslations("KitchenDisplay")
@@ -69,6 +86,9 @@ export function TablesOperationsView() {
   // table's own action button while its mutation is in flight, so a
   // double-tap can't fire two concurrent RPCs for the same table.
   const [pendingActionKeys, setPendingActionKeys] = useState<Set<string>>(new Set())
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [qrOpenId, setQrOpenId] = useState<string | null>(null)
+  const [filter, setFilter] = useState<"all" | "occupied" | "empty" | "bill">("all")
 
   useEffect(() => {
     let cancelled = false
@@ -82,7 +102,6 @@ export function TablesOperationsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const totalScans = tables.reduce((sum, table) => sum + table.scanCount, 0)
   const inServiceCount = tables.filter((table) => openSessionTableIds.has(table.id)).length
   const availableCount = tables.length - inServiceCount
 
@@ -153,91 +172,139 @@ export function TablesOperationsView() {
     }
   }
 
-  return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold text-card-foreground">{t("title")}</h2>
-        <Button variant="neubrutal" className="h-10 gap-2" onClick={() => setShowAddForm(true)}>
-          <Plus className="h-4 w-4" />
-          {t("addTable")}
-        </Button>
-      </div>
+  // Per-table view of the board: unpaid orders = this table session's Rounds.
+  const tableSummaries = new Map(
+    tables.map((table) => {
+      const unpaid = selectAwaitingPaymentOrders(orders, table.id).sort((x, y) => x.createdAt - y.createdAt)
+      const readyItemCount = unpaid
+        .flatMap((order) => order.items)
+        .filter((item) => item.status === "ready")
+        .reduce((sum, item) => sum + item.quantity, 0)
+      return [
+        table.id,
+        {
+          occupied: openSessionTableIds.has(table.id),
+          rounds: unpaid,
+          total: unpaid.reduce((sum, order) => sum + order.total, 0),
+          readyItemCount,
+          // checkout_table_session stamps payment_method once the guest taps "Yêu cầu tính tiền".
+          billRequested: unpaid.some((order) => order.paymentMethod !== null),
+        },
+      ] as const
+    })
+  )
+  const summaryOf = (tableId: string) => tableSummaries.get(tableId)!
+  const billRequestedCount = tables.filter((table) => summaryOf(table.id).billRequested).length
+  const visibleTables = tables.filter((table) => {
+    const summary = summaryOf(table.id)
+    if (filter === "occupied") return summary.occupied
+    if (filter === "empty") return !summary.occupied
+    if (filter === "bill") return summary.billRequested
+    return true
+  })
+  // Tablet+: the panel always shows a table (the tapped one, else the first occupied one).
+  // Phone: the bottom sheet opens only after a tap.
+  const panelTable =
+    tables.find((table) => table.id === selectedId) ??
+    tables.find((table) => summaryOf(table.id).occupied) ??
+    tables[0]
+  const filterChips = [
+    { value: "all" as const, label: t("filterAll"), count: tables.length },
+    { value: "occupied" as const, label: tKds("tableInService"), count: inServiceCount },
+    { value: "empty" as const, label: tKds("tableAvailable"), count: availableCount },
+    { value: "bill" as const, label: t("filterBillRequested"), count: billRequestedCount },
+  ]
+  const timeFormatter = new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Asia/Ho_Chi_Minh",
+  })
 
-      {error && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="nb-border-sm nb-shadow-sm flex items-center gap-3 rounded-xl bg-card p-4">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-            <Grid2x2 className="h-5 w-5" />
+  function renderPanel(table: (typeof tables)[number]) {
+    const summary = summaryOf(table.id)
+    const isEditing = editingId === table.id
+    const location = locale === "vi" ? table.locationVi : table.locationEn
+    const readyOrderIds = selectReadyOrderIds(orders, table.id)
+    return (
+      <>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b-2 border-border p-5 pb-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <h2 className="truncate text-2xl font-bold text-card-foreground">
+              {t("table")} {table.number}
+            </h2>
+            <StatusBadge occupied={summary.occupied} label={summary.occupied ? tKds("tableInService") : tKds("tableAvailable")} />
           </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{t("totalTables")}</p>
-            <p className="text-xl font-bold text-card-foreground">{tables.length}</p>
-          </div>
-        </div>
-        <div className="nb-border-sm nb-shadow-sm flex items-center gap-3 rounded-xl bg-card p-4">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-green-100 text-green-700">
-            <CircleCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{t("available")}</p>
-            <p className="text-xl font-bold text-card-foreground">{availableCount}</p>
-          </div>
-        </div>
-        <div className="nb-border-sm nb-shadow-sm flex items-center gap-3 rounded-xl bg-card p-4">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-            <User className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{tKds("tableInService")}</p>
-            <p className="text-xl font-bold text-card-foreground">{inServiceCount}</p>
-          </div>
-        </div>
-        <div className="nb-border-sm nb-shadow-sm flex items-center gap-3 rounded-xl bg-card p-4">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary/15 text-secondary">
-            <ScanLine className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">{t("totalScans")}</p>
-            <p className="text-xl font-bold text-card-foreground">{totalScans}</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {tables.map((table) => {
-          const isEditing = editingId === table.id
-          const location = locale === "vi" ? table.locationVi : table.locationEn
-          const hasOpenSession = openSessionTableIds.has(table.id)
-          const readyOrderIds = selectReadyOrderIds(orders, table.id)
-          // A running tab can have several unpaid rounds sharing one payment
-          // method once Check Bill has been tapped -- "awaiting payment"
-          // isn't scoped to status === "served" here, and also includes
-          // rounds with no payment_method chosen yet (paymentMethod ===
-          // null): a table round starts with no method and only gets one
-          // once Check Bill is tapped, so this is the only signal staff have
-          // that money is owed on this table at all if a guest never taps it.
-          const awaitingPaymentOrders = selectAwaitingPaymentOrders(orders, table.id)
-
-          return (
-            <div
-              key={table.id}
-              className={cn(
-                "nb-border-sm nb-shadow-sm flex flex-col items-center gap-3 rounded-xl bg-card p-5",
-                isEditing && "border-primary"
-              )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => (isEditing ? cancelEditing() : startEditing(table.id, table.number, table.locationVi, table.locationEn))}
+              aria-pressed={isEditing}
+              className="nb-border-sm nb-shadow-sm nb-press-sm flex h-10 items-center gap-1 rounded-xl bg-muted px-3 text-sm font-bold text-card-foreground"
             >
-              <span
-                className={cn(
-                  "nb-border-sm inline-flex items-center gap-1 self-start rounded-full px-2.5 py-1 text-[11px] font-extrabold",
-                  hasOpenSession ? "bg-primary/10 text-primary" : "bg-green-100 text-green-700"
-                )}
-              >
-                {hasOpenSession ? <User className="h-3 w-3" /> : <CircleCheck className="h-3 w-3" />}
-                {hasOpenSession ? tKds("tableInService") : tKds("tableAvailable")}
-              </span>
+              <Pencil className="h-4 w-4" />
+              {t("editTable")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setQrOpenId(qrOpenId === table.id ? null : table.id)}
+              aria-pressed={qrOpenId === table.id}
+              className="nb-border-sm nb-shadow-sm nb-press-sm flex h-10 items-center gap-1 rounded-xl bg-muted px-3 text-sm font-bold text-card-foreground"
+            >
+              <QrCode className="h-4 w-4" />
+              {t("qrCode")}
+            </button>
+          </div>
+        </div>
 
-              <div className="nb-border-sm flex h-32 w-32 items-center justify-center rounded-xl bg-chip">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+          {location && !isEditing && <p className="-mt-2 text-xs italic text-muted-foreground">{location}</p>}
+
+          {isEditing && (
+            <div className="nb-border-sm flex flex-col gap-2 rounded-xl bg-muted/60 p-4">
+              <label className="text-xs font-bold text-muted-foreground" htmlFor={`table-number-${table.id}`}>
+                {t("tableNumberLabel")}
+              </label>
+              <input
+                id={`table-number-${table.id}`}
+                autoFocus
+                value={draftNumber}
+                onChange={(e) => setDraftNumber(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") saveEditing(table.id)
+                  if (e.key === "Escape") cancelEditing()
+                }}
+                className="nb-border-sm h-10 rounded-lg bg-card px-3 font-bold text-card-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+              <input
+                value={draftLocationVi}
+                onChange={(e) => setDraftLocationVi(e.target.value)}
+                placeholder={t("locationViLabel")}
+                aria-label={t("locationViLabel")}
+                className="nb-border-sm h-10 rounded-lg bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+              <input
+                value={draftLocationEn}
+                onChange={(e) => setDraftLocationEn(e.target.value)}
+                placeholder={t("locationEnLabel")}
+                aria-label={t("locationEnLabel")}
+                className="nb-border-sm h-10 rounded-lg bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+              <div className="flex gap-2 pt-1">
+                <Button variant="neubrutal" size="sm" className="h-10 flex-1 gap-1.5" onClick={() => saveEditing(table.id)}>
+                  <Check className="h-4 w-4" />
+                  {t("save")}
+                </Button>
+                <Button variant="outline" size="sm" className="nb-border-sm h-10 flex-1 gap-1.5" onClick={cancelEditing}>
+                  <X className="h-4 w-4" />
+                  {t("cancel")}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {qrOpenId === table.id && (
+            <div className="nb-border-sm flex flex-col items-center gap-3 rounded-xl bg-muted/60 p-4">
+              <div className="nb-border-sm flex h-40 w-40 items-center justify-center rounded-xl bg-card">
                 {qrCodes[table.id] ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -249,78 +316,12 @@ export function TablesOperationsView() {
                   <QrCode className="h-16 w-16 text-muted-foreground" />
                 )}
               </div>
-
-              {isEditing ? (
-                <div className="flex w-full flex-col gap-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      autoFocus
-                      value={draftNumber}
-                      onChange={(e) => setDraftNumber(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") saveEditing(table.id)
-                        if (e.key === "Escape") cancelEditing()
-                      }}
-                      className="h-9 flex-1 rounded-md border border-input bg-background px-2 text-center font-bold text-primary focus:outline-none focus:ring-2 focus:ring-primary/40"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => saveEditing(table.id)}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground"
-                      aria-label={t("save")}
-                      title={t("save")}
-                    >
-                      <Check className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={cancelEditing}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-muted-foreground"
-                      aria-label={t("cancel")}
-                      title={t("cancel")}
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <input
-                    value={draftLocationVi}
-                    onChange={(e) => setDraftLocationVi(e.target.value)}
-                    placeholder={t("locationViLabel")}
-                    className="h-8 w-full rounded-md border border-input bg-background px-2 text-center text-xs focus:outline-none focus:ring-2 focus:ring-primary/40"
-                  />
-                  <input
-                    value={draftLocationEn}
-                    onChange={(e) => setDraftLocationEn(e.target.value)}
-                    placeholder={t("locationEnLabel")}
-                    className="h-8 w-full rounded-md border border-input bg-background px-2 text-center text-xs italic focus:outline-none focus:ring-2 focus:ring-primary/40"
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-0.5">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="font-bold text-primary">
-                      {t("table")} {table.number}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => startEditing(table.id, table.number, table.locationVi, table.locationEn)}
-                      className="flex h-9 w-9 items-center justify-center rounded text-muted-foreground hover:text-primary"
-                      aria-label={t("rename")}
-                      title={t("rename")}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  {location && <p className="text-xs italic text-muted-foreground">{location}</p>}
-                </div>
-              )}
-
               <p className="font-mono text-[10px] text-muted-foreground">{tokensById[table.id]}</p>
-              <div className="flex w-full flex-col gap-2 sm:flex-row">
+              <div className="flex w-full gap-2">
                 <Button
                   variant="neubrutal"
                   size="sm"
-                  className="h-9 w-full gap-1.5 sm:flex-1"
+                  className="h-10 flex-1 gap-1.5"
                   disabled={!qrCodes[table.id]}
                   onClick={() => downloadQr(table.number, qrCodes[table.id])}
                 >
@@ -330,44 +331,222 @@ export function TablesOperationsView() {
                 <Button
                   variant="neubrutal"
                   size="sm"
-                  className="h-9 w-full gap-1.5 bg-secondary sm:flex-1"
+                  className="h-10 flex-1 gap-1.5 bg-secondary"
                   onClick={() => setTableIdPendingRegen(table.id)}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   {t("regenerateCode")}
                 </Button>
               </div>
-
-              {awaitingPaymentOrders.length > 0 && (
-                <span className="flex items-center gap-1 self-start text-[10px] font-bold text-amber-700">
-                  <Wallet className="h-3 w-3" />
-                  {tKds("tableAwaitingPaymentCount", { count: awaitingPaymentOrders.length })}
-                </span>
-              )}
-              {readyOrderIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void runTableAction(`${table.id}:serve`, () => serveTableReadyOrders(orders, table.id))}
-                  disabled={pendingActionKeys.has(`${table.id}:serve`)}
-                  className="nb-border-sm nb-shadow-sm nb-press-sm flex h-9 w-full items-center justify-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-extrabold text-primary-foreground disabled:opacity-60"
-                >
-                  <Utensils className="h-3 w-3" />
-                  {tKds("markServed")}
-                </button>
-              )}
-              {awaitingPaymentOrders.length > 0 && (
-                <ConfirmCashPayment
-                  className="w-full"
-                  disabled={pendingActionKeys.has(`${table.id}:pay`)}
-                  onConfirm={() =>
-                    void runTableAction(`${table.id}:pay`, () => settleTableCash(table.id))
-                  }
-                />
-              )}
             </div>
-          )
-        })}
-      </div>
+          )}
+
+          {summary.rounds.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">{t("noRounds")}</p>
+          ) : (
+            summary.rounds.map((order, index) => {
+              const readyCount = order.items.filter((item) => item.status === "ready").reduce((sum, item) => sum + item.quantity, 0)
+              const allServed = order.items.every((item) => item.status === "served")
+              return (
+                <div key={order.id} className="nb-border-sm rounded-xl bg-muted/60 p-4">
+                  <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2">
+                    <span className="text-base font-bold text-card-foreground">
+                      {t("roundLabel", { number: index + 1 })} · {timeFormatter.format(order.createdAt)}
+                    </span>
+                    <span
+                      className={cn(
+                        "rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wide",
+                        readyCount > 0 ? "nb-border-sm bg-accent text-accent-foreground" : "bg-card text-muted-foreground"
+                      )}
+                    >
+                      {readyCount > 0
+                        ? t("readyItemsCount", { count: readyCount })
+                        : allServed
+                          ? t("roundServed")
+                          : tKds("itemPreparing")}
+                    </span>
+                  </div>
+                  <ul className="space-y-2.5">
+                    {order.items.map((item) => (
+                      <li key={item.id} className="flex items-center justify-between gap-2 text-sm text-card-foreground">
+                        <span className="min-w-0">
+                          <strong className="font-semibold">{item.quantity}x</strong> {locale === "vi" ? item.nameVi : item.nameEn}
+                        </span>
+                        {item.unitPrice !== undefined && (
+                          <span className="shrink-0 font-semibold">{formatVND(item.unitPrice * item.quantity)}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
+            })
+          )}
+        </div>
+
+        <div className="shrink-0 space-y-3 border-t-2 border-ink bg-card p-5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold uppercase tracking-wide text-muted-foreground">{t("totalLabel")}</span>
+            <span className="text-2xl font-extrabold text-price">{formatVND(summary.total)}</span>
+          </div>
+          {readyOrderIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void runTableAction(`${table.id}:serve`, () => serveTableReadyOrders(orders, table.id))}
+              disabled={pendingActionKeys.has(`${table.id}:serve`)}
+              className="nb-border nb-shadow-sm nb-press flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-bold text-accent-foreground disabled:opacity-60"
+            >
+              <ConciergeBell className="h-5 w-5" />
+              {t("serveReadyItems")}
+            </button>
+          )}
+          {summary.rounds.length > 0 && (
+            <ConfirmCashPayment
+              className="min-h-12 w-full rounded-xl bg-primary text-sm text-primary-foreground"
+              disabled={pendingActionKeys.has(`${table.id}:pay`)}
+              onConfirm={() => void runTableAction(`${table.id}:pay`, () => settleTableCash(table.id))}
+            />
+          )}
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <div className="flex h-full overflow-hidden">
+      <section className="flex min-w-0 flex-1 flex-col overflow-hidden p-4 md:p-5 md:pr-4">
+        <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
+          <h2 className="hidden text-xl font-bold text-card-foreground md:block">{t("floorPlanTitle")}</h2>
+          {/* Same chip row as the customer menu: shared SegmentedControl + right-edge fade. */}
+          <div className="relative min-w-0 flex-1 md:flex-none">
+            <SegmentedControl
+              variant="chips"
+              layoutId="tables-filter-pill"
+              className="md:flex-wrap md:pr-0"
+              value={filter}
+              onChange={setFilter}
+              options={filterChips.map((chip) => ({ value: chip.value, label: `${chip.label} ${chip.count}` }))}
+            />
+            <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent md:hidden" />
+          </div>
+          <Button variant="neubrutal" className="hidden h-11 gap-2 rounded-full px-4 md:inline-flex" onClick={() => setShowAddForm(true)}>
+            <Plus className="h-4 w-4" />
+            {t("addTable")}
+          </Button>
+        </div>
+
+        {error && <p className="mb-3 shrink-0 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+
+        {/* overflow-x-hidden + overscroll-contain: card shadows poke a few px past the
+            edge, which let iOS pan this scroller sideways and rubber-band it. */}
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-1 pb-24 md:pb-4">
+          <MotionConfig reducedMotion="user">
+          <motion.div layout className="grid grid-cols-2 gap-3 md:gap-3.5 lg:grid-cols-3">
+            <AnimatePresence initial={false} mode="popLayout">
+            {visibleTables.map((table) => {
+              const summary = summaryOf(table.id)
+              const selected = panelTable?.id === table.id
+              return (
+                <motion.button
+                  key={table.id}
+                  layout
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.18, ease: "easeOut" }}
+                  type="button"
+                  onClick={() => setSelectedId(table.id)}
+                  aria-pressed={selected}
+                  className={cn(
+                    // Same border width selected or not (no 0.5px content jump); selection lifts the card instead.
+                    "nb-border-sm flex min-h-[126px] min-w-0 flex-col justify-between rounded-xl p-3 text-left transition-[background-color,box-shadow,translate] duration-200 md:min-h-32 md:p-3.5",
+                    selected
+                      ? "-translate-x-0.5 -translate-y-0.5 bg-primary/10 shadow-[4px_4px_0_var(--ink)]"
+                      : cn("shadow-[2px_2px_0_var(--ink)] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none", summary.occupied ? "bg-card hover:bg-muted/60" : "bg-muted/60 hover:bg-muted")
+                  )}
+                >
+                  <div className="flex w-full items-center justify-between gap-1 md:items-start md:gap-2">
+                    <span className="min-w-0 truncate text-base font-extrabold text-card-foreground md:text-lg md:font-bold">
+                      {t("table")} {table.number}
+                    </span>
+                    <StatusBadge
+                      occupied={summary.occupied}
+                      selected={selected}
+                      label={summary.occupied ? tKds("tableInService") : tKds("tableAvailable")}
+                    />
+                  </div>
+                  <div className="mt-2">
+                    {summary.occupied && summary.rounds.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">{t("noOrdersYet")}</p>
+                    ) : summary.occupied ? (
+                      <>
+                        <p className="text-lg font-extrabold text-card-foreground md:text-xl md:font-bold">{formatVND(summary.total)}</p>
+                        {(summary.readyItemCount > 0 || summary.billRequested) && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {summary.readyItemCount > 0 && (
+                              <span className="nb-border-sm rounded-lg bg-accent px-2 py-0.5 text-[11px] font-extrabold text-accent-foreground">
+                                {t("readyItemsCount", { count: summary.readyItemCount })}
+                              </span>
+                            )}
+                            {summary.billRequested && (
+                              <span className="nb-border-sm rounded-lg bg-destructive/15 px-2 py-0.5 text-[11px] font-extrabold text-destructive">
+                                {t("filterBillRequested")}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">{t("readyToServe")}</p>
+                    )}
+                  </div>
+                </motion.button>
+              )
+            })}
+            </AnimatePresence>
+          </motion.div>
+          </MotionConfig>
+        </div>
+      </section>
+
+      {panelTable && isTabletUp && (
+        <aside
+          aria-label={`${t("table")} ${panelTable.number}`}
+          className="flex h-full w-[380px] shrink-0 flex-col border-l-2 border-ink bg-card lg:w-[420px]"
+        >
+          {/* Cross-fade the panel when switching tables instead of swapping content in one frame. */}
+          <motion.div
+            key={panelTable.id}
+            initial={{ opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            {renderPanel(panelTable)}
+          </motion.div>
+        </aside>
+      )}
+      {panelTable && !isTabletUp && selectedId !== null && (
+        <BottomSheet onClose={() => setSelectedId(null)}>
+          <DialogTitle className="sr-only">
+            {t("table")} {panelTable.number}
+          </DialogTitle>
+          <div className="flex justify-center pt-2" aria-hidden>
+            <span className="h-1.5 w-12 rounded-full bg-border" />
+          </div>
+          <div className="flex max-h-[80dvh] flex-col">{renderPanel(panelTable)}</div>
+        </BottomSheet>
+      )}
+
+      {/* Phone: floating add-table button (tablet+ has it in the toolbar). */}
+      <button
+        type="button"
+        onClick={() => setShowAddForm(true)}
+        aria-label={t("addTable")}
+        className="nb-border nb-shadow nb-press fixed bottom-6 right-5 z-30 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground md:hidden"
+      >
+        <Plus className="h-6 w-6" />
+      </button>
 
       <ConfirmDialog
         open={tableIdPendingRegen !== null}
@@ -407,5 +586,22 @@ export function TablesOperationsView() {
         />
       )}
     </div>
+  )
+}
+
+function StatusBadge({ occupied, selected, label }: { occupied: boolean; selected?: boolean; label: string }) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-extrabold md:px-2.5 md:uppercase md:tracking-wide",
+        selected && occupied
+          ? "bg-primary text-primary-foreground"
+          : occupied
+            ? "bg-secondary text-secondary-foreground"
+            : "border border-border bg-muted text-muted-foreground"
+      )}
+    >
+      {label}
+    </span>
   )
 }

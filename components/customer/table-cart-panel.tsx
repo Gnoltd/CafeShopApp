@@ -45,7 +45,7 @@ export function TableCartPanel({
   const draftSubtotal = cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
 
   return (
-    <div className="flex flex-col gap-6 px-4 pb-32 pt-4 sm:px-6">
+    <div className="flex flex-col gap-6 px-3.5 pb-32 pt-4 sm:px-6">
       {paymentPending && (
         <p className="nb-border-sm rounded-lg bg-amber-100 px-3 py-2 text-xs font-bold text-amber-800">
           {t("paymentInProgressNote")}
@@ -53,32 +53,32 @@ export function TableCartPanel({
       )}
 
       <section className="space-y-2">
-        <h2 className="font-bold text-card-foreground">{t("draftCartTitle")}</h2>
+        <h2 className="text-lg font-extrabold text-card-foreground">{t("draftCartTitle")}</h2>
         {cartItems.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("emptyDraftCart")}</p>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-3">
             {cartItems.map((item) => {
               const isPending = pendingCartItemIds.has(item.id)
               return (
                 <div
                   key={item.id}
-                  className="nb-border-sm flex items-center justify-between gap-3 rounded-xl bg-card p-3 aria-busy:opacity-60"
+                  className="nb-border nb-shadow flex items-center justify-between gap-3 rounded-xl bg-card p-3 aria-busy:opacity-60"
                   aria-busy={isPending}
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-card-foreground">
+                    <p className="truncate text-base font-bold text-card-foreground">
                       {locale === "vi" ? item.nameVi : item.nameEn}
                     </p>
                     {item.note && <p className="truncate text-xs italic text-muted-foreground">{item.note}</p>}
-                    <span className="text-xs font-bold text-price">{formatVND(item.unitPrice * item.quantity)}</span>
+                    <span className="text-sm font-extrabold text-price">{formatVND(item.unitPrice * item.quantity)}</span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-1 py-1">
+                  <div className="nb-border-sm flex h-11 shrink-0 items-center gap-1 rounded-full bg-muted px-1">
                     <button
                       type="button"
                       onClick={() => onUpdateQuantity(item.id, item.quantity - 1)}
                       disabled={isPending}
-                      className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-background disabled:pointer-events-none"
+                      className="nb-border-sm nb-press-sm flex h-8 w-8 items-center justify-center rounded-full bg-card disabled:pointer-events-none"
                       aria-label={t("decreaseQuantityLabel")}
                     >
                       <Minus className="h-4 w-4" />
@@ -88,7 +88,7 @@ export function TableCartPanel({
                       type="button"
                       onClick={() => onUpdateQuantity(item.id, item.quantity + 1)}
                       disabled={isPending}
-                      className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-background disabled:pointer-events-none"
+                      className="nb-border-sm nb-press-sm flex h-8 w-8 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:pointer-events-none"
                       aria-label={t("increaseQuantityLabel")}
                     >
                       <Plus className="h-4 w-4" />
@@ -98,7 +98,7 @@ export function TableCartPanel({
                     type="button"
                     onClick={() => onRemoveItem(item.id)}
                     disabled={isPending}
-                    className="shrink-0 text-muted-foreground hover:text-destructive disabled:pointer-events-none"
+                    className="flex h-11 w-9 shrink-0 items-center justify-center text-muted-foreground hover:text-destructive disabled:pointer-events-none"
                     aria-label={t("removeItemLabel")}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -120,13 +120,13 @@ export function TableCartPanel({
       </section>
 
       <section className="space-y-2">
-        <h2 className="font-bold text-card-foreground">{t("runningTabTitle")}</h2>
+        <h2 className="text-lg font-extrabold text-card-foreground">{t("runningTabTitle")}</h2>
         {rounds.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("noRoundsYet")}</p>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-3">
             {rounds.map((round, index) => (
-              <div key={round.id} className="nb-border-sm rounded-xl bg-card p-3">
+              <div key={round.id} className="nb-border nb-shadow-sm rounded-xl bg-card p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-card-foreground">{t("roundLabel", { number: index + 1 })}</span>
                   <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-secondary">
@@ -152,11 +152,11 @@ export function TableCartPanel({
         )}
       </section>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-card px-6 py-4 shadow-[0_-4px_12px_-1px_rgba(0,0,0,0.1)]">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-ink bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-4">
           <div className="flex flex-col">
             <span className="text-xs text-muted-foreground">{t("unpaidTotalLabel")}</span>
-            <span className="text-xl font-bold text-primary">{formatVND(unpaidTotal)}</span>
+            <span className="text-xl font-extrabold text-price">{formatVND(unpaidTotal)}</span>
           </div>
           <Button
             variant="neubrutal"

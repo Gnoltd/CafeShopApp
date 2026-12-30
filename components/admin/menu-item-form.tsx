@@ -283,14 +283,16 @@ export function MenuItemForm({
     <FormDialog
       onClose={onCancel}
       size="xl"
+      placement="end"
       title={isEditing ? t("editItemTitle") : t("addItem")}
+      description={initialItem ? initialItem.nameVi : undefined}
       isBusy={isUploading || isSaving}
       footer={
         <>
-          <Button variant="neubrutal" className="bg-card text-foreground" onClick={onCancel}>
+          <Button variant="neubrutal" className="h-12 bg-card px-5 text-foreground" onClick={onCancel}>
             {t("cancel")}
           </Button>
-          <Button variant="neubrutal" onClick={handleSave} disabled={isUploading || isSaving}>
+          <Button variant="neubrutal" className="h-12 px-6 tracking-wider" onClick={handleSave} disabled={isUploading || isSaving}>
             {isUploading ? t("uploadingButton") : t("save")}
           </Button>
         </>

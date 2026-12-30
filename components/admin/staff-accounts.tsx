@@ -127,9 +127,9 @@ export function StaffAccounts() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <h2 className="text-2xl font-bold text-card-foreground">{t("title")}</h2>
-        <Button variant="neubrutal" className="h-12 w-full gap-2 sm:h-10 sm:w-auto" onClick={() => setFormMode({ type: "add" })}>
+        <Button variant="neubrutal" className="h-12 w-full gap-2 sm:h-11 sm:w-fit sm:self-start sm:px-5" onClick={() => setFormMode({ type: "add" })}>
           <Plus className="h-4 w-4" />
           {t("addStaff")}
         </Button>
@@ -305,7 +305,7 @@ export function StaffAccounts() {
               pagedStaff.map((member) => (
                 <tr key={member.id} className={cn(!member.isActive && "opacity-60")}>
                   <td className="px-4 py-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex min-w-[10rem] items-center gap-3">
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
                         <User className="h-5 w-5" />
                       </div>
@@ -314,11 +314,11 @@ export function StaffAccounts() {
                       </div>
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground">{member.email}</td>
+                  <td className="max-w-[14rem] px-4 py-3 text-muted-foreground xl:max-w-[22rem]"><span className="block truncate" title={member.email}>{member.email}</span></td>
                   <td className="px-4 py-3">
                     <span
                       className={cn(
-                        "nb-border-sm rounded-full px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide",
+                        "nb-border-sm inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide",
                         ROLE_STYLES[member.role]
                       )}
                     >
@@ -326,8 +326,8 @@ export function StaffAccounts() {
                     </span>
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex items-center gap-1.5">
-                      <span className={cn("h-2 w-2 rounded-full", member.isActive ? "bg-green-500" : "bg-muted-foreground")} />
+                    <div className="flex items-center gap-1.5 whitespace-nowrap">
+                      <span className={cn("h-2 w-2 shrink-0 rounded-full", member.isActive ? "bg-success" : "bg-muted-foreground")} />
                       <span className="text-card-foreground">{member.isActive ? t("active") : t("disabled")}</span>
                     </div>
                   </td>

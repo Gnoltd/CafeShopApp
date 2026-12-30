@@ -27,11 +27,11 @@ function AdminNavLink({
       href={href}
       onClick={onNavigate}
       className={cn(
-        "nb-border-sm flex items-center gap-3 rounded-lg px-4 py-2.5 text-sm font-extrabold",
-        isActive ? "border-ink bg-primary text-primary-foreground" : "border-transparent text-muted-foreground"
+        "nb-border-sm flex min-h-11 items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-bold transition-colors",
+        isActive ? "border-ink bg-primary text-primary-foreground" : "border-transparent text-muted-foreground hover:bg-muted hover:text-card-foreground"
       )}
     >
-      <Icon className="h-4 w-4" />
+      <Icon className="h-5 w-5" />
       {label}
     </Link>
   )
@@ -46,13 +46,16 @@ function AdminNavContent({ onNavigate, role }: { onNavigate?: () => void; role: 
 
   return (
     <>
-      <Link href="/" className="mb-6 flex items-center gap-2 px-4" onClick={onNavigate}>
-        <div className="nb-border-sm flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+      <Link href="/" className="mb-6 flex items-center gap-3 px-2 py-2" onClick={onNavigate}>
+        <div className="nb-border-sm nb-shadow-sm flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
           <Coffee className="h-5 w-5" />
         </div>
-        <span className="font-extrabold text-primary">{tBrand("name")}</span>
+        <div className="min-w-0">
+          <p className="truncate text-xl font-bold leading-tight text-primary">{tBrand("name")}</p>
+          <p className="truncate text-xs text-muted-foreground">{tNav("adminSubtitle")}</p>
+        </div>
       </Link>
-      <nav className="flex-1 space-y-1 px-2">
+      <nav className="space-y-2">
         {navItems.map(({ href, labelKey, icon }) => (
           <AdminNavLink
             key={href}
@@ -65,7 +68,7 @@ function AdminNavContent({ onNavigate, role }: { onNavigate?: () => void; role: 
         ))}
       </nav>
       {externalNavItems.length > 0 && (
-        <nav className="space-y-1 border-t px-2 pt-3">
+        <nav className="mt-4 space-y-1 border-t-2 border-border pt-4">
           {externalNavItems.map(({ href, labelKey, icon }) => (
             <AdminNavLink
               key={href}
@@ -95,7 +98,7 @@ export function AdminSidebar({
 
   return (
     <>
-      <aside className="hidden w-64 shrink-0 flex-col overflow-y-auto border-r bg-card py-4 md:flex">
+      <aside className="hidden w-64 shrink-0 flex-col overflow-y-auto border-r-2 border-ink bg-muted/60 p-4 md:flex">
         <AdminNavContent role={role} />
       </aside>
       <AnimatePresence>
@@ -105,7 +108,7 @@ export function AdminSidebar({
                 the visible chrome is the nav list itself, so the title is
                 screen-reader only rather than drawn. */}
             <DialogTitle className="sr-only">{tDialog("navigation")}</DialogTitle>
-            <div className="flex h-full flex-col overflow-y-auto py-4">
+            <div className="flex h-full flex-col overflow-y-auto p-4">
               <AdminNavContent onNavigate={onClose} role={role} />
             </div>
           </SideDrawer>

@@ -90,10 +90,18 @@ export function KitchenDisplay() {
   const clock = now === 0 ? "--:--:--" : formatKitchenClock(now, locale)
 
   return (
-    <div className="flex h-full min-h-[680px] items-center justify-center overflow-hidden bg-muted/60 p-3 sm:p-4 lg:p-7">
-      <section className="nb-border mx-auto flex h-full w-full max-w-[1180px] flex-col overflow-hidden rounded-[22px] border-[10px] bg-background shadow-[0_24px_70px_rgb(0_0_0_/_30%)] lg:h-[760px] lg:max-h-[calc(100dvh-56px)]">
-        <header className="flex shrink-0 flex-col gap-3 border-b-2 border-ink bg-card px-4 py-3 lg:flex-row lg:items-center lg:gap-5 lg:px-5">
-          <div className="flex items-center gap-3">
+    <div className="flex h-full items-stretch justify-center overflow-hidden bg-background md:min-h-[680px] md:items-center md:bg-muted/60 md:p-4 lg:p-7">
+      <section className="nb-border mx-auto flex h-full w-full max-w-[1180px] flex-col overflow-hidden rounded-none border-0 bg-background shadow-none md:rounded-[22px] md:border-[10px] md:shadow-[0_24px_70px_rgb(0_0_0_/_30%)] lg:h-[760px] lg:max-h-[calc(100dvh-56px)]">
+        <header className="flex shrink-0 flex-col gap-2.5 bg-background px-4 pt-3 pb-2.5 md:gap-3 md:border-b-2 md:border-ink md:bg-card md:py-3 lg:flex-row lg:items-center lg:gap-5 lg:px-5">
+          {/* Phone: one slim station strip (Stitch "KDS Mobile"); the app shell above already shows the brand. */}
+          <div className="nb-border-sm flex items-center justify-between rounded-xl bg-muted px-3 py-2 md:hidden">
+            <span className="flex items-center gap-2 text-[13px] font-bold text-card-foreground">
+              <span className="live-pulse-dot" />
+              {t("stationLabel")}
+            </span>
+            <span className="text-[13px] font-extrabold tabular-nums text-card-foreground">{clock}</span>
+          </div>
+          <div className="hidden items-center gap-3 md:flex">
             <div className="nb-border-sm flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <Coffee className="h-5 w-5" />
             </div>
@@ -121,21 +129,22 @@ export function KitchenDisplay() {
             ]}
           />
 
-          <div className="grid shrink-0 grid-cols-3 gap-3 lg:ml-auto lg:gap-5">
+          <div className="grid shrink-0 grid-cols-3 gap-2 md:gap-3 lg:ml-auto lg:gap-5">
             <Kpi label={t("openTickets")} value={openCount} />
             <Kpi label={t("completedLabel")} value={completedCount} tone="success" />
             <Kpi label={t("avgTimeLabel")} value={avgTimeLabel} />
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 lg:ml-2">
+          {/* Hidden, not deleted: the shared HeaderActionsStack (top-right / ⚙ on phones) now shows these on every staff route. */}
+          <div className="hidden">
             <ThemeToggle />
             <LanguageSwitcher />
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:p-3">
           {error && (
-            <p className="shrink-0 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>
+            <p className="mx-4 shrink-0 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive md:mx-0">{error}</p>
           )}
           <div className="min-h-0 flex-1 overflow-hidden">
             <KitchenBoard
@@ -148,7 +157,7 @@ export function KitchenDisplay() {
               onConfirmPayment={handleConfirmPayment}
             />
           </div>
-          <KitchenStatsFooter orders={orders} now={now} onRecall={handleRecall} />
+          <KitchenStatsFooter orders={orders} now={now} onRecall={handleRecall} completedCount={completedCount} />
         </div>
       </section>
     </div>
@@ -157,11 +166,17 @@ export function KitchenDisplay() {
 
 function Kpi({ label, value, tone }: { label: string; value: string | number; tone?: "success" }) {
   return (
-    <div className="min-w-0 text-center lg:text-right">
+    <>
+    {/* Phone: compact single-line chip. */}
+    <div className={tone === "success" ? "nb-border-sm flex min-w-0 items-center justify-center rounded-lg bg-success/15 px-2 py-1.5 md:hidden" : "nb-border-sm flex min-w-0 items-center justify-center rounded-lg bg-card px-2 py-1.5 md:hidden"}>
+      <span className={tone === "success" ? "truncate text-[11px] font-bold tabular-nums text-success" : "truncate text-[11px] font-bold tabular-nums text-card-foreground"}>{label} {value}</span>
+    </div>
+    <div className="hidden min-w-0 text-center md:block lg:text-right">
       <p className="truncate text-[10px] font-bold uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className={tone === "success" ? "text-lg font-extrabold text-success" : "text-lg font-extrabold text-card-foreground"}>
         {value}
       </p>
     </div>
+    </>
   )
 }

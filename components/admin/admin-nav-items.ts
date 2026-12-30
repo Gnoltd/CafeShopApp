@@ -1,4 +1,4 @@
-import { UtensilsCrossed, Users, Settings, ClipboardList, type LucideIcon } from "lucide-react"
+import { UtensilsCrossed, Users, Settings, ArrowLeft, type LucideIcon } from "lucide-react"
 import {
   ADMIN_NAV_ITEMS as ADMIN_NAV_ROUTES,
   ADMIN_EXTERNAL_NAV_ITEMS as ADMIN_EXTERNAL_NAV_ROUTES,
@@ -16,7 +16,7 @@ const ADMIN_NAV_ICONS: Record<AdminNavHref, LucideIcon> = {
 }
 
 const ADMIN_EXTERNAL_NAV_ICONS: Record<AdminExternalNavHref, LucideIcon> = {
-  "/staff/orders": ClipboardList,
+  "/staff/orders": ArrowLeft,
 }
 
 // Single source of truth for admin-shell navigation -- route definitions and

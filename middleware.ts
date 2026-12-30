@@ -51,7 +51,10 @@ function buildCsp(nonce: string): string {
     `base-uri 'self'`,
     `form-action 'self'`,
     `frame-ancestors 'none'`,
-    `upgrade-insecure-requests`,
+    // Dev only skips this: over plain-HTTP LAN (phone testing at
+    // http://192.168.x.x:3000) it rewrites every /_next asset to https and
+    // the page loads unstyled. localhost is exempt, so production is unchanged.
+    ...(process.env.NODE_ENV === "production" ? [`upgrade-insecure-requests`] : []),
   ].join("; ")
 }
 

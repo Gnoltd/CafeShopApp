@@ -10,6 +10,9 @@ const nextConfig: NextConfig = {
   // headers (which next.config.js's own `headers()` can't express, since
   // this app needs a per-request CSP nonce that only middleware can mint).
   poweredByHeader: false,
+  // Dev only: lets a phone on the same Wi-Fi load /_next/* assets + HMR
+  // (Next 16 blocks non-localhost dev origins). No effect on production.
+  allowedDevOrigins: ["192.168.*.*"],
   images: {
     // All admin-uploaded content (menu item photos, landing hero images)
     // is served from this Supabase project's public Storage buckets —

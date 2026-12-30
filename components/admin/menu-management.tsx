@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react"
 import Image from "next/image"
 import { useLocale, useTranslations } from "next-intl"
-import { Coffee, CupSoda, Cookie, Milk, Search, Plus, Pencil, Trash2, Check } from "lucide-react"
+import { Coffee, CupSoda, Cookie, Milk, Search, Plus, Pencil, Trash2 } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/dialog"
@@ -92,6 +92,14 @@ export function MenuManagement({
   const pagedItems = visibleItems.slice(pageStart, pageStart + PAGE_SIZE)
 
   async function toggleAvailability(item: MenuItem) {
+    return updateFlags(item, { isAvailable: !item.isAvailable })
+  }
+
+  async function togglePopular(item: MenuItem) {
+    return updateFlags(item, { isPopular: !item.isPopular })
+  }
+
+  async function updateFlags(item: MenuItem, flags: Pick<Partial<MenuItem>, "isAvailable" | "isPopular">) {
     setError(null)
     try {
       const updated = await port.updateMenuItem(item.id, {
@@ -102,8 +110,8 @@ export function MenuManagement({
         descriptionEn: item.descriptionEn,
         basePrice: item.basePrice,
         icon: item.icon,
-        isAvailable: !item.isAvailable,
-        isPopular: item.isPopular,
+        isAvailable: flags.isAvailable ?? item.isAvailable,
+        isPopular: flags.isPopular ?? item.isPopular,
         hasSizeOptions: item.hasSizeOptions,
         imageUrl: item.imageUrl,
       })
@@ -147,15 +155,15 @@ export function MenuManagement({
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div>
           <h2 className="text-2xl font-bold text-card-foreground">{t("title")}</h2>
-          <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">{t("subtitle")}</p>
         </div>
-        <Button variant="neubrutal" className="h-12 w-full gap-2 sm:h-10 sm:w-auto" onClick={() => setFormMode({ type: "add" })}>
-          <Plus className="h-4 w-4" />
-          {t("addItem")}
-        </Button>
+        <span className="nb-border-sm inline-flex w-fit shrink-0 items-center gap-2 rounded-full bg-muted px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.08em] text-card-foreground">
+          <span className="size-2.5 rounded-full bg-primary" />
+          {t("availableCount", { count: items.filter((item) => item.isAvailable).length })}
+        </span>
       </div>
 
       {error && (
@@ -201,69 +209,50 @@ export function MenuManagement({
         port={port}
       />
 
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={searchQuery}
-          onChange={(e) => {
-            setSearchQuery(e.target.value)
-            setCurrentPage(1)
-          }}
-          placeholder={t("searchPlaceholder")}
-          className="nb-border-sm h-11 rounded-xl bg-card pl-9"
-        />
-      </div>
-      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0 [&::-webkit-scrollbar]:hidden">
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedCategoryIds([])
-            setCurrentPage(1)
-          }}
-          className={cn(
-            "nb-border-sm inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full px-4 text-sm font-bold transition-colors",
-            selectedCategoryIds.length === 0
-              ? "bg-primary text-primary-foreground"
-              : "bg-muted text-muted-foreground"
-          )}
-        >
-          {t("allCategories")}
-        </button>
-        {categoryList.map((category) => {
-          const isOn = selectedCategoryIds.includes(category.id)
-          return (
-            <button
-              key={category.id}
-              type="button"
-              onClick={() => {
-                setSelectedCategoryIds((prev) =>
-                  isOn ? prev.filter((id) => id !== category.id) : [...prev, category.id]
-                )
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-[260px] flex-1 flex-wrap items-center gap-3">
+          <div className="relative min-w-[200px] flex-1 sm:max-w-sm">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
                 setCurrentPage(1)
               }}
-              className={cn(
-                "nb-border-sm inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-sm font-bold transition-colors",
-                isOn ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
-              )}
-            >
-              {isOn && <Check className="h-3.5 w-3.5" />}
-              {locale === "vi" ? category.nameVi : category.nameEn}
-            </button>
-          )
-        })}
+              placeholder={t("searchPlaceholder")}
+              aria-label={t("searchPlaceholder")}
+              className="nb-border h-12 rounded-xl bg-card pl-10"
+            />
+          </div>
+          <select
+            value={selectedCategoryIds[0] ?? ""}
+            onChange={(e) => {
+              setSelectedCategoryIds(e.target.value ? [e.target.value] : [])
+              setCurrentPage(1)
+            }}
+            aria-label={t("categoryLabel")}
+            className="nb-border h-12 rounded-xl bg-card px-4 text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+          >
+            <option value="">{t("allCategoriesOption")}</option>
+            {categoryList.map((category) => (
+              <option key={category.id} value={category.id}>
+                {locale === "vi" ? category.nameVi : category.nameEn}
+              </option>
+            ))}
+          </select>
+        </div>
+        <Button variant="neubrutal" className="h-12 w-full gap-2 rounded-xl px-5 tracking-wider sm:w-auto" onClick={() => setFormMode({ type: "add" })}>
+          <Plus className="h-5 w-5" />
+          {t("addItem")}
+        </Button>
       </div>
-      {selectedCategoryIds.length > 1 && (
-        <p className="text-xs font-semibold text-muted-foreground">
-          {t("filteringCategoriesCount", { count: selectedCategoryIds.length })}
-        </p>
-      )}
 
       <div className="flex flex-col gap-3 md:hidden">
         {pagedItems.map((item) => {
           const Icon = ICONS[item.icon]
           const isAvailable = item.isAvailable
           return (
-            <div key={item.id} className="nb-border-sm nb-shadow-sm flex flex-col gap-3 rounded-xl bg-card p-3">
+            <div key={item.id} className="nb-border nb-shadow flex flex-col gap-3 rounded-xl bg-card p-3">
               <div className="flex items-center gap-3">
                 {item.imageUrl ? (
                   <Image
@@ -271,7 +260,7 @@ export function MenuManagement({
                     alt=""
                     width={56}
                     height={56}
-                    className="h-14 w-14 shrink-0 rounded-xl object-cover"
+                    className="nb-border-sm h-14 w-14 shrink-0 rounded-xl object-cover"
                   />
                 ) : (
                   <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
@@ -394,47 +383,55 @@ export function MenuManagement({
         </div>
       </div>
 
-      <div className="nb-border-sm nb-shadow-sm hidden overflow-x-auto rounded-xl bg-card md:block">
+      <div className="nb-border-sm nb-shadow-sm hidden overflow-hidden rounded-xl bg-card md:block">
+        <div className="overflow-x-auto">
         <table className="w-full border-collapse text-sm">
           <thead>
-            <tr className="border-b text-left text-muted-foreground">
-              <th className="px-4 py-3 font-medium">{t("item")}</th>
-              <th className="px-4 py-3 font-medium">{t("categoryLabel")}</th>
-              <th className="px-4 py-3 font-medium">{t("price")}</th>
-              <th className="px-4 py-3 font-medium">{t("available")}</th>
-              <th className="px-4 py-3 text-right font-medium">{t("actions")}</th>
+            <tr className="border-b-2 border-ink bg-muted/60 text-left text-[11px] font-extrabold uppercase tracking-[0.08em] text-card-foreground">
+              <th className="px-4 py-3.5">{t("imageColumn")}</th>
+              <th className="px-4 py-3.5">{t("item")}</th>
+              <th className="px-4 py-3.5">{t("categoryLabel")}</th>
+              <th className="px-4 py-3.5">{t("price")}</th>
+              <th className="px-4 py-3.5">{t("sizesColumn")}</th>
+              <th className="px-4 py-3.5">{t("available")}</th>
+              <th className="px-4 py-3.5">{t("popularColumn")}</th>
+              <th className="px-4 py-3.5 text-right">{t("actions")}</th>
             </tr>
           </thead>
-          <tbody className="divide-y">
+          <tbody className="divide-y-2 divide-border">
             {pagedItems.map((item) => {
               const Icon = ICONS[item.icon]
               const isAvailable = item.isAvailable
               return (
-                <tr key={item.id}>
+                <tr
+                  key={item.id}
+                  className={cn(
+                    "transition-colors",
+                    formMode?.type === "edit" && formMode.item.id === item.id ? "bg-primary/10" : "hover:bg-muted/40"
+                  )}
+                >
                   <td className="px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      {item.imageUrl ? (
-                        <Image
-                          src={item.imageUrl}
-                          alt=""
-                          width={40}
-                          height={40}
-                          className="h-10 w-10 shrink-0 rounded-lg object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                          <Icon className="h-5 w-5" />
-                        </div>
-                      )}
-                      <div>
-                        <p className="font-bold text-card-foreground">
-                          {locale === "vi" ? item.nameVi : item.nameEn}
-                        </p>
-                        <p className="text-xs italic text-muted-foreground">
-                          {locale === "vi" ? item.nameEn : item.nameVi}
-                        </p>
+                    {item.imageUrl ? (
+                      <Image
+                        src={item.imageUrl}
+                        alt=""
+                        width={48}
+                        height={48}
+                        className="nb-border-sm h-12 w-12 shrink-0 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <div className="nb-border-sm flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                        <Icon className="h-5 w-5" />
                       </div>
-                    </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <p className="text-base font-bold text-card-foreground">
+                      {locale === "vi" ? item.nameVi : item.nameEn}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {locale === "vi" ? item.nameEn : item.nameVi}
+                    </p>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1">
@@ -448,34 +445,24 @@ export function MenuManagement({
                       ))}
                     </div>
                   </td>
-                  <td className="px-4 py-3 font-bold text-primary">{formatVND(item.basePrice)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-base font-bold text-primary">{formatVND(item.basePrice)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-sm text-muted-foreground">
+                    {item.sizes.length > 0 ? t("sizesCount", { count: item.sizes.length }) : "—"}
+                  </td>
                   <td className="px-4 py-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isAvailable}
-                      onClick={() => toggleAvailability(item)}
-                      className={cn(
-                        "relative h-6 w-11 rounded-full transition-colors",
-                        isAvailable ? "bg-primary" : "bg-muted-foreground/30"
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
-                          isAvailable ? "translate-x-5" : "translate-x-0"
-                        )}
-                      />
-                    </button>
+                    <ToggleSwitch checked={isAvailable} label={t("available")} onToggle={() => toggleAvailability(item)} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <ToggleSwitch checked={item.isPopular} label={t("popularColumn")} tone="secondary" onToggle={() => togglePopular(item)} />
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <div className="flex justify-end gap-1">
+                    <div className="flex justify-end gap-1.5">
                       <button
                         type="button"
                         onClick={() => setFormMode({ type: "edit", item })}
                         aria-label={t("edit")}
                         title={t("edit")}
-                        className="rounded-lg p-2 text-secondary transition-colors hover:bg-secondary/10"
+                        className="nb-border-sm flex h-9 w-9 items-center justify-center rounded-lg bg-card text-card-foreground transition-colors hover:bg-muted"
                       >
                         <Pencil className="h-4 w-4" />
                       </button>
@@ -484,7 +471,7 @@ export function MenuManagement({
                         onClick={() => setItemPendingDelete(item)}
                         aria-label={t("delete")}
                         title={t("delete")}
-                        className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                        className="nb-border-sm flex h-9 w-9 items-center justify-center rounded-lg bg-card text-destructive transition-colors hover:bg-destructive/10"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -495,8 +482,9 @@ export function MenuManagement({
             })}
           </tbody>
         </table>
+        </div>
 
-        <div className="flex flex-col items-center justify-between gap-3 border-t bg-muted/40 px-4 py-3 sm:flex-row">
+        <div className="flex flex-col items-center justify-between gap-3 border-t-2 border-border bg-muted/40 px-4 py-3 sm:flex-row">
           <span className="text-xs text-muted-foreground">
             {t("showingItems", {
               start: visibleItems.length === 0 ? 0 : pageStart + 1,
@@ -540,5 +528,38 @@ export function MenuManagement({
         </div>
       </div>
     </div>
+  )
+}
+
+function ToggleSwitch({
+  checked,
+  label,
+  onToggle,
+  tone = "primary",
+}: {
+  checked: boolean
+  label: string
+  onToggle: () => void
+  tone?: "primary" | "secondary"
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={onToggle}
+      className={cn(
+        "nb-border-sm relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors",
+        checked ? (tone === "primary" ? "bg-primary" : "bg-secondary") : "bg-muted"
+      )}
+    >
+      <span
+        className={cn(
+          "absolute left-0.5 h-4 w-4 rounded-full transition-transform",
+          checked ? "translate-x-5 bg-white" : "translate-x-0 bg-muted-foreground/60"
+        )}
+      />
+    </button>
   )
 }

@@ -87,6 +87,8 @@ const dialogViewportVariants = cva("fixed inset-0 z-50 flex", {
       sheet: "items-end justify-center sm:items-center sm:p-4",
       /** Left-anchored drawer — the admin mobile nav. */
       drawer: "items-stretch justify-start",
+      /** Right-anchored panel — admin edit forms (Stitch redesign). */
+      endDrawer: "items-stretch justify-end",
       /** Edge-to-edge surface — the camera QR scanner. */
       fullscreen: "items-stretch justify-stretch",
     },
@@ -116,6 +118,8 @@ const dialogPopupVariants = cva("flex flex-col outline-none", {
         "nb-border max-h-[85%] w-full overflow-y-auto rounded-t-2xl border-x-0 border-b-0 bg-card text-card-foreground sm:rounded-2xl sm:border-x-2 sm:border-b-2",
       drawer:
         "nb-border h-full w-72 max-w-[80vw] overflow-hidden border-y-0 border-l-0 bg-card text-card-foreground",
+      endDrawer:
+        "h-full w-full overflow-hidden border-l-[2.5px] border-ink bg-card text-card-foreground transition-transform duration-200 data-[ending-style]:translate-x-full data-[starting-style]:translate-x-full motion-reduce:transition-none sm:w-[420px] xl:w-[460px]",
       fullscreen: "h-full w-full bg-black text-white",
       /** No chrome at all: the caller owns every paint/sizing class. */
       bare: "",
@@ -252,6 +256,7 @@ function FormDialog({
   className,
   children,
   isBusy = false,
+  placement = "center",
 }: {
   open?: boolean
   onClose: () => void
@@ -269,6 +274,8 @@ function FormDialog({
    * `saveError` the (now-gone) form would have shown.
    */
   isBusy?: boolean
+  /** "end": slide-in panel on the right edge instead of a centered card. */
+  placement?: "center" | "end"
 }) {
   return (
     <DialogRoot
@@ -280,8 +287,12 @@ function FormDialog({
     >
       <DialogPortal>
         <DialogBackdrop />
-        <DialogViewport align="center">
-          <DialogPopup size={size} className={className}>
+        <DialogViewport align={placement === "end" ? "endDrawer" : "center"}>
+          <DialogPopup
+            variant={placement === "end" ? "endDrawer" : "card"}
+            size={placement === "end" ? "full" : size}
+            className={className}
+          >
             <DialogHeader title={title} description={description} showClose={!isBusy} />
             <DialogBody>{children}</DialogBody>
             {footer ? <DialogFooter>{footer}</DialogFooter> : null}

@@ -75,13 +75,13 @@ export function MenuCategoriesCard({
   }
 
   return (
-    <div className="nb-border-sm nb-shadow-sm flex flex-col gap-3 rounded-xl bg-card p-4">
+    <section className="nb-border nb-shadow flex flex-col gap-3 rounded-xl bg-card p-4">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-extrabold text-card-foreground">{t("categoriesTitle")}</h3>
+        <h2 className="text-lg font-bold text-card-foreground">{t("categoriesTitle")}</h2>
         <button
           type="button"
           onClick={() => setIsEditing((v) => !v)}
-          className="shrink-0 text-xs font-extrabold text-primary underline underline-offset-2"
+          className="nb-border-sm nb-shadow-sm nb-press-sm inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-muted px-3.5 py-2 text-sm font-bold text-card-foreground hover:bg-accent/40"
         >
           {isEditing ? t("doneCategories") : t("manageCategories")}
         </button>
@@ -97,13 +97,13 @@ export function MenuCategoriesCard({
                 defaultValue={category.nameVi}
                 onBlur={(e) => handleRename(category, "nameVi", e.target.value)}
                 placeholder={t("nameViLabel")}
-                className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-primary/40"
+                className="nb-border-sm h-11 min-w-0 flex-1 rounded-xl bg-card px-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
               <input
                 defaultValue={category.nameEn}
                 onBlur={(e) => handleRename(category, "nameEn", e.target.value)}
                 placeholder={t("nameEnLabel")}
-                className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm italic focus:outline-none focus:ring-2 focus:ring-primary/40"
+                className="nb-border-sm h-11 min-w-0 flex-1 rounded-xl bg-card px-3 text-sm italic focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
               <button
                 type="button"
@@ -116,19 +116,20 @@ export function MenuCategoriesCard({
               </button>
             </div>
           ))}
-          <Button variant="outline" size="sm" className="h-9 w-full" onClick={handleAdd} disabled={isAdding}>
+          <Button variant="outline" size="sm" className="nb-border-sm h-11 w-full rounded-xl font-bold" onClick={handleAdd} disabled={isAdding}>
             {t("addCategory")}
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2.5">
           {categories.map((category) => (
-            <span key={category.id} className="nb-border-sm inline-flex min-h-9 items-center rounded-full bg-chip px-3 text-sm font-semibold text-foreground">
-              {locale === "vi" ? category.nameVi : category.nameEn} · {itemCountByCategory[category.id] ?? 0}
+            <span key={category.id} className="nb-border-sm inline-flex min-h-9 items-center gap-2 rounded-full bg-muted px-3.5 py-1.5 text-sm font-bold text-foreground">
+              {locale === "vi" ? category.nameVi : category.nameEn}
+              <span className="text-xs text-muted-foreground">{itemCountByCategory[category.id] ?? 0}</span>
             </span>
           ))}
         </div>
       )}
-    </div>
+    </section>
   )
 }

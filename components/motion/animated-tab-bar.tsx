@@ -22,21 +22,21 @@ export function AnimatedTabBar({
   className?: string
 }) {
   return (
-    <nav className={cn("nb-border border-x-0 border-b-0 fixed inset-x-0 bottom-0 z-50 flex items-center justify-around rounded-t-xl bg-card px-2 py-2", className)}>
+    <nav className={cn("fixed inset-x-0 bottom-0 z-50 flex items-center justify-around border-t-2 border-ink bg-background px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]", className)}>
       {items.map((item) => {
         const isActive = item.href === activeHref
         const Icon = item.icon
         const content = (
           <span
             className={cn(
-              "relative flex flex-col items-center gap-1 rounded-xl px-3 py-1.5 text-center text-[11px] font-medium",
+              "relative flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-5 py-1.5 text-center text-[11px] font-bold",
               isActive ? "text-primary-foreground" : "text-muted-foreground"
             )}
           >
             {isActive && (
               <motion.span
                 layoutId="tab-bar-active-pill"
-                className="nb-border-sm absolute inset-0 rounded-xl bg-primary"
+                className="nb-border-sm nb-shadow-sm absolute inset-0 rounded-xl bg-primary"
                 transition={{ type: "spring", stiffness: 300, damping: 22 }}
               />
             )}
