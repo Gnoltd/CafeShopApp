@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { formatVND } from "@/lib/format"
 import { createClient } from "@/lib/supabase/client"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { createApiMenuAdapter } from "@/lib/api/menu-adapter"
 import {
   createSupabaseMenuAdapter,
   validateMenuItemImageFile,
@@ -98,7 +100,10 @@ export function MenuItemForm({
     })
   }
 
-  const [defaultPort] = useState<MenuPort>(() => injectedPort ?? createSupabaseMenuAdapter(createClient()))
+  const [defaultPort] = useState<MenuPort>(() =>
+    injectedPort ??
+    (isCloudflareD1Backend() ? createApiMenuAdapter() : createSupabaseMenuAdapter(createClient()))
+  )
   const port = injectedPort ?? defaultPort
   const [extraGroups, setExtraGroups] = useState<MenuModifierGroup[]>([])
   const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(

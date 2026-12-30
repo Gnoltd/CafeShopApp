@@ -12,6 +12,8 @@ import {
 } from "react"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createClient } from "@/lib/supabase/client"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { createApiKdsPreparationAdapter } from "@/lib/api/kds-tables-adapter"
 import { useRealtimeChannel } from "@/hooks/useRealtimeChannel"
 import { useLatestRefetch, type LoadContext } from "@/hooks/useLatestRefetch"
 import {
@@ -25,6 +27,9 @@ import type { RealOrderStatus } from "@/lib/supabase/order-mapping"
 // Derived from the real order_status enum (not hand-typed) so it can never
 // silently drift from it -- was a second, independently-declared status
 // vocabulary until this refactor.
+/** Thrown by confirmOrder when the active backend adapter has no confirmOrder yet. */
+export const CONFIRM_ORDER_UNSUPPORTED_ERROR = "confirm_order_unsupported"
+
 export type KdsStatus = Extract<RealOrderStatus, "paid" | "preparing" | "ready">
 export type { KdsOrderRow as KdsOrder }
 
@@ -141,6 +146,7 @@ type KitchenOrdersContextValue = {
   regressItem: (orderId: string, itemId: string) => Promise<void>
   isItemPending: (orderId: string, itemId: string) => boolean
   handOverOrder: (orderId: string) => Promise<void>
+  confirmOrder: (orderId: string) => Promise<void>
   recallLastOrder: () => Promise<void>
   refetch: () => Promise<void>
   completedCount: number
@@ -187,9 +193,15 @@ export function KitchenOrdersProvider({
   children: ReactNode
   port?: KdsPreparationPort
 }) {
-  const [defaultSupabase] = useState<SupabaseClient | null>(() => (port ? null : createClient()))
+  const useCloudflareApi = !port && isCloudflareD1Backend()
+  const [defaultSupabase] = useState<SupabaseClient | null>(() =>
+    port || useCloudflareApi ? null : createClient()
+  )
   const [defaultPort] = useState<KdsPreparationPort>(() =>
-    port ?? createSupabaseKdsPreparationAdapter(defaultSupabase!)
+    port ??
+    (useCloudflareApi
+      ? createApiKdsPreparationAdapter()
+      : createSupabaseKdsPreparationAdapter(defaultSupabase!))
   )
   const activePort = port ?? defaultPort
 
@@ -197,7 +209,9 @@ export function KitchenOrdersProvider({
   const ordersRef = useRef<KdsOrderRow[]>([])
   const [pendingPaymentOrders, setPendingPaymentOrders] = useState<KdsOrderRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [isRealtimeConnected, setIsRealtimeConnected] = useState(false)
+  const [isRealtimeConnected, setIsRealtimeConnected] = useState(
+    () => useCloudflareApi && !activePort.subscribe
+  )
   const [completedCount, setCompletedCount] = useState(0)
   const [completedDurations, setCompletedDurations] = useState<number[]>([])
   const [pendingItemKeys, setPendingItemKeys] = useState<Set<string>>(() => new Set())
@@ -245,6 +259,17 @@ export function KitchenOrdersProvider({
       onConnectionChange: setIsRealtimeConnected,
     })
   }, [activePort, refetch])
+
+  // Interim live-refresh polling while Cloudflare D1 runs prior to Phase 4 Durable Object WebSockets.
+  useEffect(() => {
+    if (!useCloudflareApi || activePort.subscribe) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refetch.trigger()
+      }
+    }, 3_000)
+    return () => window.clearInterval(timer)
+  }, [useCloudflareApi, activePort, refetch])
 
   const recordCompletedOrder = useCallback((createdAt: number) => {
     setCompletedCount((count) => count + 1)
@@ -331,6 +356,15 @@ export function KitchenOrdersProvider({
     [activePort, recordCompletedOrder, refetch]
   )
 
+  const confirmOrder = useCallback(
+    async (orderId: string) => {
+      if (!activePort.confirmOrder) throw new Error(CONFIRM_ORDER_UNSUPPORTED_ERROR)
+      await activePort.confirmOrder(orderId)
+      await refetch.run()
+    },
+    [activePort, refetch]
+  )
+
   const recallLastOrder = useCallback(async () => {
     await activePort.recallLastCompletedOrder()
     setCompletedCount((count) => Math.max(0, count - 1))
@@ -353,6 +387,7 @@ export function KitchenOrdersProvider({
       regressItem,
       isItemPending,
       handOverOrder,
+      confirmOrder,
       recallLastOrder,
       refetch: refetch.run,
       completedCount,
@@ -367,6 +402,7 @@ export function KitchenOrdersProvider({
       regressItem,
       isItemPending,
       handOverOrder,
+      confirmOrder,
       recallLastOrder,
       refetch.run,
       completedCount,

@@ -3,6 +3,14 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { useRealtimeChannel } from "@/hooks/useRealtimeChannel"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import {
+  createApiTable,
+  fetchApiStaffTables,
+  regenerateApiTableQrToken,
+  updateApiTable,
+} from "@/lib/api/kds-tables-adapter"
+import { subscribeOpsRealtime } from "@/lib/api/ops-realtime-client"
 import {
   createTable as createTableQuery,
   getActiveSessionTableIds,
@@ -42,23 +50,58 @@ type TablesContextValue = {
 const TablesContext = createContext<TablesContextValue | null>(null)
 
 export function TablesProvider({ children }: { children: ReactNode }) {
-  const [supabase] = useState(() => createClient())
+  const useCloudflareApi = isCloudflareD1Backend()
+  const [supabase] = useState(() => (useCloudflareApi ? null : createClient()))
   const [tables, setTables] = useState<TableRecord[]>([])
   const [openSessionTableIds, setOpenSessionTableIds] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     let cancelled = false
 
-    getTables(supabase).then((rows) => {
+    if (useCloudflareApi) {
+      let wsConnected = false
+      const refresh = () => {
+        fetchApiStaffTables()
+          .then((res) => {
+            if (!cancelled) {
+              setTables(res.tables)
+              setOpenSessionTableIds(new Set(res.activeSessionTableIds))
+            }
+          })
+          .catch(() => {
+            // Retain last-good table list on transient glitch.
+          })
+      }
+      refresh()
+      const unsubscribe = subscribeOpsRealtime({
+        topic: "tables",
+        onEvent: () => refresh(),
+        onConnectionChange: (connected) => {
+          wsConnected = connected
+        },
+      })
+      // Safety fallback poll only if WebSocket is temporarily disconnected.
+      const timer = window.setInterval(() => {
+        if (!wsConnected && document.visibilityState === "visible") refresh()
+      }, 15_000)
+      return () => {
+        cancelled = true
+        unsubscribe()
+        window.clearInterval(timer)
+      }
+    }
+
+    getTables(supabase!).then((rows) => {
       if (!cancelled) setTables(rows)
     })
 
     return () => {
       cancelled = true
     }
-  }, [supabase])
+  }, [supabase, useCloudflareApi])
 
   useEffect(() => {
+    if (useCloudflareApi || !supabase) return
     let cancelled = false
 
     getActiveSessionTableIds(supabase).then((ids) => {
@@ -68,7 +111,7 @@ export function TablesProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [supabase])
+  }, [supabase, useCloudflareApi])
 
   useRealtimeChannel(supabase, "tables-changes", [
     {
@@ -95,6 +138,7 @@ export function TablesProvider({ children }: { children: ReactNode }) {
       table: "table_sessions",
       event: "*",
       onChange: () => {
+        if (!supabase) return
         getActiveSessionTableIds(supabase)
           .then((ids) => setOpenSessionTableIds(new Set(ids)))
           .catch(() => {
@@ -106,23 +150,47 @@ export function TablesProvider({ children }: { children: ReactNode }) {
   ])
 
   async function addTable(input: TableInput) {
-    await createTableQuery(supabase, input)
+    if (useCloudflareApi) {
+      const created = await createApiTable(input)
+      setTables((prev) => [...prev, created])
+      return
+    }
+    await createTableQuery(supabase!, input)
   }
 
   async function renameTable(id: string, number: string) {
-    await renameTableQuery(supabase, id, number)
+    if (useCloudflareApi) {
+      const updated = await updateApiTable(id, { number })
+      setTables((prev) => prev.map((t) => (t.id === id ? updated : t)))
+      return
+    }
+    await renameTableQuery(supabase!, id, number)
   }
 
   async function updateLocation(id: string, locationVi: string, locationEn: string) {
-    await updateTableLocation(supabase, id, locationVi, locationEn)
+    if (useCloudflareApi) {
+      const updated = await updateApiTable(id, { locationVi, locationEn })
+      setTables((prev) => prev.map((t) => (t.id === id ? updated : t)))
+      return
+    }
+    await updateTableLocation(supabase!, id, locationVi, locationEn)
   }
 
   async function regenerateToken(id: string): Promise<TableRecord> {
-    return regenerateQrTokenQuery(supabase, id)
+    if (useCloudflareApi) {
+      const updated = await regenerateApiTableQrToken(id)
+      setTables((prev) => prev.map((t) => (t.id === id ? updated : t)))
+      return updated
+    }
+    return regenerateQrTokenQuery(supabase!, id)
   }
 
   async function getQrTokens(): Promise<Record<string, string>> {
-    const rows = await getTablesWithQrTokens(supabase)
+    if (useCloudflareApi) {
+      const { tables: fresh } = await fetchApiStaffTables()
+      return Object.fromEntries(fresh.map((row) => [row.id, row.qrToken ?? ""]))
+    }
+    const rows = await getTablesWithQrTokens(supabase!)
     return Object.fromEntries(rows.map((row) => [row.id, row.qrToken ?? ""]))
   }
 

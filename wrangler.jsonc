@@ -1,0 +1,102 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "order",
+  "main": "worker.ts",
+  "workers_dev": true,
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "DATA_BACKEND": "cloudflare-d1",
+    "NEXT_PUBLIC_DATA_BACKEND": "cloudflare-d1"
+  },
+  "services": [
+    {
+      // Self-reference service binding; must match top-level Worker name.
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "order"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "phadincafe-db",
+      "database_id": "7053f913-d651-4eae-9e69-5602c0ead6c6",
+      "migrations_dir": "db/d1/migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "NEXT_INC_CACHE_R2_BUCKET",
+      "bucket_name": "phadincafe-opennext-cache"
+    },
+    {
+      "binding": "MENU_MEDIA_BUCKET",
+      "bucket_name": "phadincafe-media"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "OPS_REALTIME_HUB",
+        "class_name": "OpsRealtimeHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["OpsRealtimeHub"]
+    }
+  ],
+  // Omit IMAGES binding on Free tier so images serve directly from ASSETS/R2 with 0 transformation quota.
+  // "images": { "binding": "IMAGES" },
+  "env": {
+    "staging": {
+      "name": "staging",
+      "workers_dev": true,
+      "vars": {
+        "DATA_BACKEND": "cloudflare-d1",
+        "NEXT_PUBLIC_DATA_BACKEND": "cloudflare-d1"
+      },
+      "services": [
+        {
+          "binding": "WORKER_SELF_REFERENCE",
+          "service": "staging"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "phadincafe-staging-db",
+          "database_id": "ac406dda-c223-4c8e-9ab5-130fad7cf197",
+          "migrations_dir": "db/d1/migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "NEXT_INC_CACHE_R2_BUCKET",
+          "bucket_name": "phadincafe-staging-opennext-cache"
+        },
+        {
+          "binding": "MENU_MEDIA_BUCKET",
+          "bucket_name": "phadincafe-staging-media"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "OPS_REALTIME_HUB",
+            "class_name": "OpsRealtimeHub"
+          }
+        ]
+      }
+    }
+  }
+}

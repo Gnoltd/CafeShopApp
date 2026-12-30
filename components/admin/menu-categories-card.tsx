@@ -6,6 +6,8 @@ import { Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { createClient } from "@/lib/supabase/client"
 import { createSupabaseMenuAdapter, type MenuCategory, type MenuPort } from "@/lib/supabase/menu-data"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { createApiMenuAdapter } from "@/lib/api/menu-adapter"
 
 export function MenuCategoriesCard({
   categories,
@@ -20,7 +22,10 @@ export function MenuCategoriesCard({
 }) {
   const locale = useLocale()
   const t = useTranslations("AdminMenu")
-  const [defaultPort] = useState<MenuPort>(() => injectedPort ?? createSupabaseMenuAdapter(createClient()))
+  const [defaultPort] = useState<MenuPort>(() =>
+    injectedPort ??
+    (isCloudflareD1Backend() ? createApiMenuAdapter() : createSupabaseMenuAdapter(createClient()))
+  )
   const port = injectedPort ?? defaultPort
   const [isEditing, setIsEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)

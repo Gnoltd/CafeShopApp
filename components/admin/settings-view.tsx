@@ -13,6 +13,8 @@ import {
   updateShopSettings,
   type ShopSettings,
 } from "@/lib/supabase/settings-data"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { fetchApiShopSettings, updateApiShopSettings } from "@/lib/api/settings-adapter"
 
 type ShopDraft = { shopName: string; address: string; phone: string; openingHours: string }
 
@@ -29,7 +31,8 @@ function toShopDraft(s: ShopSettings): ShopDraft {
 
 export function SettingsView() {
   const t = useTranslations("AdminSettings")
-  const [supabase] = useState(() => createClient())
+  const useCloudflareApi = isCloudflareD1Backend()
+  const [supabase] = useState(() => (useCloudflareApi ? null : createClient()))
 
   const [savedShop, setSavedShop] = useState<ShopDraft>(EMPTY_SHOP)
   const [shopDraft, setShopDraft] = useState<ShopDraft>(EMPTY_SHOP)
@@ -40,7 +43,8 @@ export function SettingsView() {
   const [justSaved, setJustSaved] = useState(false)
 
   useEffect(() => {
-    getShopSettings(supabase)
+    const load = useCloudflareApi ? fetchApiShopSettings() : getShopSettings(supabase!)
+    load
       .then((shop) => {
         setSavedShop(toShopDraft(shop))
         setShopDraft(toShopDraft(shop))
@@ -58,7 +62,11 @@ export function SettingsView() {
     setError(null)
     setIsSaving(true)
     try {
-      await updateShopSettings(supabase, shopDraft)
+      if (useCloudflareApi) {
+        await updateApiShopSettings(shopDraft)
+      } else {
+        await updateShopSettings(supabase!, shopDraft)
+      }
       setSavedShop(shopDraft)
       setJustSaved(true)
       setTimeout(() => setJustSaved(false), 2000)

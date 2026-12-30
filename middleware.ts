@@ -10,6 +10,9 @@ import {
 } from "./lib/middleware-rules"
 import { getCurrentRole } from "./lib/get-current-role"
 import { authCookieOptions } from "./lib/supabase/cookie-options"
+import { isCloudflareD1Backend } from "./lib/backend-mode"
+import { CF_SESSION_COOKIE_NAME, resolveStaffSession } from "./lib/cloudflare/auth"
+import { getOptionalCloudflareEnv } from "./lib/cloudflare/env"
 
 const handleI18nRouting = createIntlMiddleware(routing)
 
@@ -34,6 +37,23 @@ function generateNonce(): string {
 // carry a per-element nonce -- CSS injection alone can't achieve script
 // execution, so this is a deliberately narrower risk than script-src would be.
 function buildCsp(nonce: string): string {
+  const useCloudflare = isCloudflareD1Backend()
+  const imgSources = [
+    `'self'`,
+    "data:",
+    "blob:",
+    ...(useCloudflare ? [] : [SUPABASE_ORIGIN]),
+    "https://images.unsplash.com",
+  ]
+    .filter(Boolean)
+    .join(" ")
+  const connectSources = [
+    `'self'`,
+    ...(useCloudflare ? [] : [SUPABASE_ORIGIN, SUPABASE_WS_ORIGIN]),
+  ]
+    .filter(Boolean)
+    .join(" ")
+
   return [
     `default-src 'self'`,
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
@@ -41,11 +61,10 @@ function buildCsp(nonce: string): string {
     // images.unsplash.com: interim allowance for spotlight-hero.tsx's
     // hardcoded hero photos (CSS background-image, so this CSP's img-src
     // governs them same as an <img> tag would) -- being replaced by an
-    // admin-managed, Supabase-Storage-hosted image feature (see
-    // docs/superpowers/specs/), at which point this line comes out.
-    `img-src 'self' data: blob: ${SUPABASE_ORIGIN} https://images.unsplash.com`,
+    // admin-managed, R2/Storage-hosted image feature.
+    `img-src ${imgSources}`,
     `font-src 'self'`,
-    `connect-src 'self' ${SUPABASE_ORIGIN} ${SUPABASE_WS_ORIGIN}`,
+    `connect-src ${connectSources}`,
     `media-src 'self' blob:`,
     `object-src 'none'`,
     `base-uri 'self'`,
@@ -77,6 +96,24 @@ function applySecurityHeaders(headers: Headers, csp: string) {
 }
 
 async function resolveRole(request: NextRequest): Promise<string | null> {
+  if (isCloudflareD1Backend()) {
+    try {
+      // Skip the D1 lookup entirely for guests without a staff session cookie.
+      const rawToken = request.cookies.get(CF_SESSION_COOKIE_NAME)?.value
+      if (!rawToken) return null
+
+      const env = await getOptionalCloudflareEnv()
+      if (!env?.DB) return null
+
+      const session = await resolveStaffSession(env.DB, rawToken, {
+        sessionPepper: env.AUTH_SESSION_PEPPER,
+      })
+      return session?.role ?? null
+    } catch {
+      return null
+    }
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const supabasePublishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 

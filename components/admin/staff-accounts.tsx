@@ -7,6 +7,13 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { createClient } from "@/lib/supabase/client"
 import { getStaffMembers, updateStaffMember, createStaffAccount, type StaffMember, type StaffRole } from "@/lib/supabase/staff-data"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import {
+  createApiStaffAccount,
+  fetchApiStaffMembers,
+  fetchCurrentStaffUser,
+  updateApiStaffMember,
+} from "@/lib/api/staff-adapter"
 import { StaffMemberForm } from "@/components/admin/staff-member-form"
 import { useLatestRefetch, type LoadContext } from "@/hooks/useLatestRefetch"
 import { useRealtimeChannel } from "@/hooks/useRealtimeChannel"
@@ -23,7 +30,8 @@ type FormMode = { type: "add" } | { type: "edit"; member: StaffMember } | null
 
 export function StaffAccounts() {
   const t = useTranslations("AdminStaff")
-  const [supabase] = useState(() => createClient())
+  const useCloudflareApi = isCloudflareD1Backend()
+  const [supabase] = useState(() => (useCloudflareApi ? null : createClient()))
   const [staff, setStaff] = useState<StaffMember[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -33,11 +41,13 @@ export function StaffAccounts() {
   const [createdPassword, setCreatedPassword] = useState<string | null>(null)
 
   const loadStaff = useCallback(async ({ isStale }: LoadContext) => {
-    const rows = await getStaffMembers(supabase)
+    const rows = useCloudflareApi
+      ? await fetchApiStaffMembers()
+      : await getStaffMembers(supabase!)
     if (isStale()) return
     setStaff(rows)
     setError(null)
-  }, [supabase])
+  }, [supabase, useCloudflareApi])
   const { run: refetch } = useLatestRefetch(loadStaff, 0, {
     onError: () => setError(t("loadError")),
   })
@@ -45,9 +55,15 @@ export function StaffAccounts() {
   useEffect(() => {
     let cancelled = false
 
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!cancelled) setCurrentUserId(user?.id ?? null)
-    })
+    if (useCloudflareApi) {
+      fetchCurrentStaffUser().then((user) => {
+        if (!cancelled) setCurrentUserId(user?.id ?? null)
+      })
+    } else if (supabase) {
+      supabase.auth.getUser().then(({ data: { user } }) => {
+        if (!cancelled) setCurrentUserId(user?.id ?? null)
+      })
+    }
 
     async function loadInitialStaff() {
       await refetch()
@@ -58,7 +74,7 @@ export function StaffAccounts() {
     return () => {
       cancelled = true
     }
-  }, [refetch, supabase])
+  }, [refetch, supabase, useCloudflareApi])
 
   useRealtimeChannel(supabase, "staff-accounts-changes", [
     {
@@ -80,11 +96,20 @@ export function StaffAccounts() {
   async function toggleActive(member: StaffMember) {
     setError(null)
     try {
-      await updateStaffMember(supabase, member.id, {
-        fullName: member.fullName,
-        role: member.role,
-        isActive: !member.isActive,
-      })
+      if (useCloudflareApi) {
+        await updateApiStaffMember(member.id, {
+          fullName: member.fullName,
+          role: member.role,
+          isActive: !member.isActive,
+        })
+        await refetch()
+      } else {
+        await updateStaffMember(supabase!, member.id, {
+          fullName: member.fullName,
+          role: member.role,
+          isActive: !member.isActive,
+        })
+      }
     } catch {
       setError(t("saveError"))
     }
@@ -94,18 +119,36 @@ export function StaffAccounts() {
     setError(null)
     try {
       if (formMode?.type === "edit") {
-        await updateStaffMember(supabase, formMode.member.id, {
-          fullName: input.fullName,
-          role: input.role,
-          isActive: input.isActive,
-        })
+        if (useCloudflareApi) {
+          await updateApiStaffMember(formMode.member.id, {
+            fullName: input.fullName,
+            role: input.role,
+            isActive: input.isActive,
+          })
+          await refetch()
+        } else {
+          await updateStaffMember(supabase!, formMode.member.id, {
+            fullName: input.fullName,
+            role: input.role,
+            isActive: input.isActive,
+          })
+        }
         setFormMode(null)
       } else {
-        const result = await createStaffAccount(supabase, {
-          fullName: input.fullName,
-          email: input.email,
-          role: input.role,
-        })
+        const result = useCloudflareApi
+          ? await createApiStaffAccount({
+              fullName: input.fullName,
+              email: input.email,
+              role: input.role,
+            })
+          : await createStaffAccount(supabase!, {
+              fullName: input.fullName,
+              email: input.email,
+              role: input.role,
+            })
+        if (useCloudflareApi) {
+          await refetch()
+        }
         setFormMode(null)
         setCreatedPassword(result.temporaryPassword)
       }

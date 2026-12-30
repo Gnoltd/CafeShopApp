@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input"
 import { createClient } from "@/lib/supabase/client"
 import { getCurrentRole } from "@/lib/get-current-role"
 import { ROLE_HOME } from "@/lib/roles"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { loginWithCloudflareAuth } from "@/lib/api/staff-adapter"
 
 function AuthLayoutWrapper({ children }: { children: React.ReactNode }) {
   const tBrand = useTranslations("Brand")
@@ -57,6 +59,17 @@ export function LoginForm() {
     e.preventDefault()
     setError(null)
     setLoading(true)
+
+    if (isCloudflareD1Backend()) {
+      try {
+        const { user } = await loginWithCloudflareAuth(email, password)
+        router.push(ROLE_HOME[user.role ?? "customer"] ?? "/menu")
+      } catch (err) {
+        setLoading(false)
+        setError(err instanceof Error ? err.message : t("loginError"))
+      }
+      return
+    }
 
     const supabase = createClient()
     const { data, error: signInError } = await supabase.auth.signInWithPassword({

@@ -7,18 +7,25 @@ import { formatVND } from "@/lib/format"
 import { getPublicMenuData } from "@/lib/supabase/menu-data-cached"
 import { getShopSettings } from "@/lib/supabase/settings-data"
 import { createClient } from "@/lib/supabase/server"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { requireD1Database } from "@/lib/cloudflare/env"
+import { getD1ShopSettings } from "@/lib/cloudflare/menu-d1"
 
 const BEST_SELLER_LIMIT = 6
 
 export default async function HomePage() {
-  const [t, tBrand, tMenu, locale, supabase] = await Promise.all([
+  const [t, tBrand, tMenu, locale] = await Promise.all([
     getTranslations("Home"),
     getTranslations("Brand"),
     getTranslations("Menu"),
     getLocale(),
-    createClient(),
   ])
-  const [{ items }, shop] = await Promise.all([getPublicMenuData(), getShopSettings(supabase)])
+  const [{ items }, shop] = await Promise.all([
+    getPublicMenuData(),
+    isCloudflareD1Backend()
+      ? requireD1Database().then(({ db }) => getD1ShopSettings(db))
+      : createClient().then((supabase) => getShopSettings(supabase)),
+  ])
 
   const bestSellers = items.filter((i) => i.isPopular && i.isAvailable).slice(0, BEST_SELLER_LIMIT)
   const shopName = shop.shopName || tBrand("name")

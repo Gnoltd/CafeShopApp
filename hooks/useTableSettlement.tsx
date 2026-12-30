@@ -2,6 +2,8 @@
 
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react"
 import { createClient } from "@/lib/supabase/client"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { createApiTableSettlementAdapter } from "@/lib/api/kds-tables-adapter"
 import { useOptionalKitchenOrdersRefetch } from "@/hooks/useKitchenOrders"
 import {
   createSupabaseTableSettlementAdapter,
@@ -80,7 +82,11 @@ export function TableSettlementProvider({
   port?: TableSettlementPort
 }) {
   const [defaultPort] = useState<TableSettlementPort>(
-    () => port ?? createSupabaseTableSettlementAdapter(createClient())
+    () =>
+      port ??
+      (isCloudflareD1Backend()
+        ? createApiTableSettlementAdapter()
+        : createSupabaseTableSettlementAdapter(createClient()))
   )
   const activePort = port ?? defaultPort
   const refetchKitchenOrders = useOptionalKitchenOrdersRefetch()

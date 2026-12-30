@@ -1,6 +1,5 @@
 import { redirect } from "next/navigation"
-import { createClient } from "@/lib/supabase/server"
-import { getCurrentRole } from "@/lib/get-current-role"
+import { getServerRole } from "@/lib/get-server-role"
 import { resolveRedirect } from "@/lib/roles"
 import { AdminLayoutClient } from "@/components/admin/admin-layout-client"
 
@@ -27,8 +26,7 @@ export default async function AdminLayout({
   // extra Auth + profiles round trip is the accepted cost on the
   // authorization gates specifically (the display/data-only readers
   // keep the header optimization).
-  const supabase = await createClient()
-  const role = await getCurrentRole(supabase)
+  const role = await getServerRole()
 
   const redirectPath = resolveRedirect("/admin", role)
   if (redirectPath) {

@@ -40,7 +40,7 @@ function subConfigsEqual(a: SubConfig[], b: RealtimeSubscription[]): boolean {
  * down the channel on re-render or closing over stale state.
  */
 export function useRealtimeChannel(
-  supabase: SupabaseClient,
+  supabase: SupabaseClient | null,
   channelName: string,
   subscriptions: RealtimeSubscription[],
   options?: {
@@ -67,6 +67,11 @@ export function useRealtimeChannel(
     onStatusRef.current = onStatusChange
 
     const current = activeRef.current
+    if (!supabase) {
+      current?.cleanup()
+      activeRef.current = null
+      return
+    }
     if (
       current &&
       Object.is(current.supabase, supabase) &&

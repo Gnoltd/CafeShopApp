@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { createClient } from "@/lib/supabase/client"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { createApiTableSessionAdapter } from "@/lib/api/table-session-adapter"
 import {
   nextAsyncLoadFlags,
   useLatestRefetch,
@@ -81,7 +83,10 @@ export function useTableSession(
   options: UseTableSessionOptions = {}
 ): TableSessionState {
   const [fallbackPort] = useState<TableSessionPort>(() =>
-    options.port ?? createSupabaseTableSessionAdapter(createClient())
+    options.port ??
+    (isCloudflareD1Backend()
+      ? createApiTableSessionAdapter()
+      : createSupabaseTableSessionAdapter(createClient()))
   )
   const port = options.port ?? fallbackPort
 

@@ -1,0 +1,107 @@
+name: CI & Deploy Cloudflare Workers
+
+on:
+  pull_request:
+    branches: [main, staging]
+  push:
+    branches: [staging]
+  workflow_dispatch:
+    inputs:
+      target_env:
+        description: "Cloudflare environment to migrate & deploy"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - staging
+          - production
+
+concurrency:
+  group: cf-deploy-${{ github.ref }}-${{ inputs.target_env || 'ci' }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Lint, Test, Local D1 Migrate & OpenNext Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit & Component Tests
+        run: npm test
+
+      - name: Verify D1 migrations locally
+        run: npm run db:migrate:local
+
+      - name: Build OpenNext Cloudflare Worker
+        env:
+          DATA_BACKEND: cloudflare-d1
+          NEXT_PUBLIC_DATA_BACKEND: cloudflare-d1
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co' }}
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'placeholder-key' }}
+        run: npm run cf:build
+
+  deploy:
+    name: Migrate D1 & Deploy Worker
+    needs: verify
+    if: >
+      (github.event_name == 'push' && github.ref == 'refs/heads/staging') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_env || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build OpenNext Cloudflare Worker
+        env:
+          DATA_BACKEND: cloudflare-d1
+          NEXT_PUBLIC_DATA_BACKEND: cloudflare-d1
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co' }}
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'placeholder-key' }}
+        run: npm run cf:build
+
+      - name: Apply D1 Migrations (Remote)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          TARGET="${{ inputs.target_env || 'staging' }}"
+          if [ "$TARGET" = "production" ]; then
+            npx wrangler d1 migrations apply DB --remote
+          else
+            npx wrangler d1 migrations apply DB --env staging --remote
+          fi
+
+      - name: Deploy to Cloudflare Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          TARGET="${{ inputs.target_env || 'staging' }}"
+          if [ "$TARGET" = "production" ]; then
+            npx wrangler deploy --env=""
+          else
+            npx wrangler deploy --env staging
+          fi

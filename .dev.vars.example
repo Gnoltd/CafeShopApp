@@ -1,0 +1,13 @@
+# Local Cloudflare Workers secrets (copy to `.dev.vars`, git-ignored).
+# For deployed Workers, set via `npx wrangler secret put <NAME> [--env staging]`.
+
+# Backend switch: "supabase" (legacy) or "cloudflare-d1" (100% Cloudflare Free Tier target)
+DATA_BACKEND=supabase
+
+# Phase 1: Media origin — leave unset while running on *.workers.dev to serve
+# R2 images via `/api/media/[...key]`, or set a custom R2 domain later.
+# NEXT_PUBLIC_MEDIA_ORIGIN=https://media.phadincafe.vn
+
+# Phase 2: Cloudflare-native Staff Auth secrets (generate with `openssl rand -hex 32`)
+# AUTH_SESSION_PEPPER=replace-with-64-char-random-hex
+# AUTH_PASSWORD_PEPPER=replace-with-64-char-random-hex

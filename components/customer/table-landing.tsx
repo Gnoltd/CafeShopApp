@@ -11,6 +11,8 @@ import type { MenuCategory, MenuItem } from "@/lib/supabase/menu-data"
 import type { TableSessionPort } from "@/lib/supabase/table-session-data"
 import { createClient } from "@/lib/supabase/client"
 import { createGuestTableLookupAdapter } from "@/lib/supabase/tables-data"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { createApiGuestTableLookupAdapter } from "@/lib/api/table-session-adapter"
 import { resolveGuestTable, type GuestResolvedTable, type GuestTableLookupPort } from "@/lib/guest-active-table"
 import { AsyncRetryError, AsyncSkeleton } from "@/components/shared/async-state"
 import { useLatestRefetch, type LoadContext } from "@/hooks/useLatestRefetch"
@@ -31,7 +33,11 @@ export function TableLanding({
   const t = useTranslations("TableLanding")
   const searchParams = useSearchParams()
   const [defaultLookupPort] = useState<GuestTableLookupPort>(
-    () => injectedLookupPort ?? createGuestTableLookupAdapter(createClient())
+    () =>
+      injectedLookupPort ??
+      (isCloudflareD1Backend()
+        ? createApiGuestTableLookupAdapter()
+        : createGuestTableLookupAdapter(createClient()))
   )
   const lookupPort = injectedLookupPort ?? defaultLookupPort
   const [resolvedTable, setResolvedTable] = useState<GuestResolvedTable | null | undefined>(undefined)

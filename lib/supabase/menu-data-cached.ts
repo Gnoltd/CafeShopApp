@@ -1,5 +1,8 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js"
 import { unstable_cache } from "next/cache"
+import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import { requireD1Database } from "@/lib/cloudflare/env"
+import { getD1PublicMenuData } from "@/lib/cloudflare/menu-d1"
 import { resolvePhadinCatalog } from "@/lib/phadin-menu-catalog"
 import { getCategories, getMenuItems, type MenuCategory, type MenuItem } from "./menu-data"
 
@@ -30,5 +33,9 @@ const getCachedMenuData = unstable_cache(
 )
 
 export async function getPublicMenuData(): Promise<{ categories: MenuCategory[]; items: MenuItem[] }> {
+  if (isCloudflareD1Backend()) {
+    const { db } = await requireD1Database()
+    return getD1PublicMenuData(db)
+  }
   return getCachedMenuData()
 }

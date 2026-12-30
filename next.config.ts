@@ -14,6 +14,10 @@ const nextConfig: NextConfig = {
   // (Next 16 blocks non-localhost dev origins). No effect on production.
   allowedDevOrigins: ["192.168.*.*"],
   images: {
+    // On Cloudflare Workers Free tier, serve studio menu images & R2 media
+    // directly from Cloudflare Edge without consuming Images transformation quota.
+    // Vercel deployments keep Next.js image optimization enabled unchanged.
+    unoptimized: process.env.NEXT_PUBLIC_DATA_BACKEND === "cloudflare-d1",
     // All admin-uploaded content (menu item photos, landing hero images)
     // is served from this Supabase project's public Storage buckets —
     // next/image requires external hostnames explicitly allow-listed.

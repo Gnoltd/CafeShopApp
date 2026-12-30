@@ -1,8 +1,7 @@
 import { redirect } from "next/navigation"
 import { getTranslations } from "next-intl/server"
 import { SettingsView } from "@/components/admin/settings-view"
-import { createClient } from "@/lib/supabase/server"
-import { getCurrentRole } from "@/lib/get-current-role"
+import { getServerRole } from "@/lib/get-server-role"
 import { resolveRedirect } from "@/lib/roles"
 
 export default async function SettingsPage({
@@ -14,8 +13,7 @@ export default async function SettingsPage({
   // Defense-in-depth matching AdminLayout: AdminLayout allows manager|admin
   // (for /admin/menu), whereas /admin/settings is admin-only. Resolve role
   // server-side independently of middleware headers.
-  const supabase = await createClient()
-  const role = await getCurrentRole(supabase)
+  const role = await getServerRole()
 
   const redirectPath = resolveRedirect("/admin/settings", role)
   if (redirectPath) {

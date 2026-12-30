@@ -438,8 +438,11 @@ export function TablesOperationsView() {
         {error && <p className="mb-3 shrink-0 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 
         {/* overflow-x-hidden + overscroll-contain: card shadows poke a few px past the
-            edge, which let iOS pan this scroller sideways and rubber-band it. */}
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-1 pb-24 md:pb-4">
+            edge, which let iOS pan this scroller sideways and rubber-band it.
+            pt-1/pl-1 (+ matching negative margin) reserves clearance for the
+            selected card's -translate-x-0.5 -translate-y-0.5 lift so its top/left
+            borders are never sheared off by the scroll clip. */}
+        <div className="-mt-1 -ml-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-1 pr-1.5 pb-24 pl-1 md:pb-4">
           <MotionConfig reducedMotion="user">
           <motion.div layout className="grid grid-cols-2 gap-3 md:gap-3.5 lg:grid-cols-3">
             <AnimatePresence initial={false} mode="popLayout">
