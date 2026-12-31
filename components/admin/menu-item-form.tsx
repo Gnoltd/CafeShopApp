@@ -28,6 +28,13 @@ import {
   createSupabaseMenuAdapter,
   validateMenuItemImageFile,
 } from "@/lib/supabase/menu-data"
+import {
+  isOptionInUseError,
+  parseDraftOptionRows,
+  partitionModifierGroups,
+  reorderDraftItems,
+  type DraftOptionRow,
+} from "./menu-item-form-model"
 import type {
   MenuCategory,
   MenuIcon,
@@ -108,13 +115,7 @@ export function MenuItemForm({
   }
 
   function moveSize(index: number, direction: -1 | 1) {
-    setSizes((prev) => {
-      const target = index + direction
-      if (target < 0 || target >= prev.length) return prev
-      const next = [...prev]
-      ;[next[index], next[target]] = [next[target], next[index]]
-      return next
-    })
+    setSizes((prev) => reorderDraftItems(prev, index, direction))
   }
 
   const [defaultPort] = useState<MenuPort>(() =>
@@ -124,9 +125,8 @@ export function MenuItemForm({
   const port = injectedPort ?? defaultPort
   const [optionGroups, setOptionGroups] = useState<MenuModifierGroup[]>([])
   const [selectedOptionGroupIds, setSelectedOptionGroupIds] = useState<string[]>(
-    initialItem?.modifierGroups.filter((g) => g.options.length > 1).map((g) => g.id) ?? []
+    initialItem ? partitionModifierGroups(initialItem.modifierGroups).optionGroups.map((g) => g.id) : []
   )
-  type DraftOptionRow = { id?: string; nameVi: string; nameEn: string; price: string }
   const [showAddOptionGroupForm, setShowAddOptionGroupForm] = useState(false)
   const [newGroupNameVi, setNewGroupNameVi] = useState("")
   const [newGroupNameEn, setNewGroupNameEn] = useState("")
@@ -145,7 +145,7 @@ export function MenuItemForm({
 
   const [extraGroups, setExtraGroups] = useState<MenuModifierGroup[]>([])
   const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(
-    initialItem?.modifierGroups.filter((g) => g.options.length === 1).map((g) => g.id) ?? []
+    initialItem ? partitionModifierGroups(initialItem.modifierGroups).extraGroups.map((g) => g.id) : []
   )
   const [showAddExtraForm, setShowAddExtraForm] = useState(false)
   const [newExtraNameVi, setNewExtraNameVi] = useState("")
@@ -166,8 +166,9 @@ export function MenuItemForm({
       .getModifierGroups()
       .then((groups) => {
         if (!active) return
-        setOptionGroups(groups.filter((g) => g.options.length > 1))
-        setExtraGroups(groups.filter((g) => g.options.length === 1))
+        const partitioned = partitionModifierGroups(groups)
+        setOptionGroups(partitioned.optionGroups)
+        setExtraGroups(partitioned.extraGroups)
       })
       .catch(() => {
         // Keep empty extras list if the initial read fails so item editing remains usable.
@@ -223,36 +224,12 @@ export function MenuItemForm({
     setEditOptionGroupError(null)
   }
 
-  function parseDraftOptionRows(rows: DraftOptionRow[]) {
-    if (rows.length < 2) return null
-    const parsed = rows.map((row) => ({
-      id: row.id,
-      nameVi: row.nameVi.trim(),
-      nameEn: row.nameEn.trim(),
-      priceDelta: Number(row.price),
-    }))
-    if (
-      parsed.some(
-        (row) => !row.nameVi || !row.nameEn || !Number.isFinite(row.priceDelta) || row.priceDelta < 0
-      )
-    ) {
-      return null
-    }
-    return parsed
-  }
-
   function moveDraftRow(
     setter: React.Dispatch<React.SetStateAction<DraftOptionRow[]>>,
     index: number,
     direction: -1 | 1
   ) {
-    setter((prev) => {
-      const target = index + direction
-      if (target < 0 || target >= prev.length) return prev
-      const next = [...prev]
-      ;[next[index], next[target]] = [next[target], next[index]]
-      return next
-    })
+    setter((prev) => reorderDraftItems(prev, index, direction))
   }
 
   async function handleAddOptionGroup() {
@@ -304,9 +281,8 @@ export function MenuItemForm({
       setOptionGroups((prev) => prev.map((g) => (g.id === group.id ? updated : g)))
       setEditingOptionGroupId(null)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : ""
       setEditOptionGroupError(
-        msg.toLowerCase().includes("referenced") || msg.toLowerCase().includes("in_use")
+        isOptionInUseError(err)
           ? t("optionInUseDeleteError")
           : t("optionGroupSaveError")
       )

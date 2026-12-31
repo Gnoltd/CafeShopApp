@@ -1,60 +1,29 @@
-import type { NextRequest } from "next/server"
-import { jsonNoStore, requireApiSession } from "@/lib/cloudflare/api-auth"
 import {
-  D1MenuError,
+  getD1MenuItemById,
   setD1ItemCategories,
   setD1ItemModifierGroups,
   setD1ItemSizes,
 } from "@/lib/cloudflare/menu-d1"
-import type { MenuItemSizeInput } from "@/lib/supabase/menu-data"
+import { parseMenuItemLinksInput } from "@/lib/cloudflare/menu-input"
+import { withStaffRoute } from "@/lib/cloudflare/route-handler"
 
-export async function PUT(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
-  try {
-    const auth = await requireApiSession(request, ["manager", "admin"])
-    if (!auth.ok) return auth.response
+export const PUT = withStaffRoute<{ id: string }>(
+  ["manager", "admin"],
+  async ({ request, db, params }) => {
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
+    const links = parseMenuItemLinksInput(body)
 
-    const { id } = await context.params
-    const body = (await request.json().catch(() => null)) as {
-      categoryIds?: unknown
-      modifierGroupIds?: unknown
-      sizes?: unknown
-    } | null
-
-    if (Array.isArray(body?.categoryIds)) {
-      await setD1ItemCategories(
-        auth.db,
-        id,
-        body.categoryIds.filter((c): c is string => typeof c === "string")
-      )
+    if (links.categoryIds) {
+      await setD1ItemCategories(db, params.id, links.categoryIds)
+    }
+    if (links.modifierGroupIds) {
+      await setD1ItemModifierGroups(db, params.id, links.modifierGroupIds)
+    }
+    if (links.sizes) {
+      await setD1ItemSizes(db, params.id, links.sizes)
     }
 
-    if (Array.isArray(body?.modifierGroupIds)) {
-      await setD1ItemModifierGroups(
-        auth.db,
-        id,
-        body.modifierGroupIds.filter((g): g is string => typeof g === "string")
-      )
-    }
-
-    if (Array.isArray(body?.sizes)) {
-      const parsedSizes: MenuItemSizeInput[] = body.sizes
-        .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
-        .map((s) => ({
-          name: typeof s.name === "string" ? s.name : "",
-          priceDelta: typeof s.priceDelta === "number" ? s.priceDelta : Number(s.priceDelta ?? 0),
-        }))
-        .filter((s) => s.name.trim().length > 0 && Number.isFinite(s.priceDelta))
-      await setD1ItemSizes(auth.db, id, parsedSizes)
-    }
-
-    return jsonNoStore({ ok: true })
-  } catch (error) {
-    if (error instanceof D1MenuError) {
-      return jsonNoStore({ error: error.message, code: error.code }, { status: error.status })
-    }
-    return jsonNoStore({ error: "Internal server error" }, { status: 500 })
+    const item = await getD1MenuItemById(db, params.id)
+    return { ok: true, item }
   }
-}
+)

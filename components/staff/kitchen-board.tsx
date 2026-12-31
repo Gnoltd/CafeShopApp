@@ -1,149 +1,45 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { Banknote, Check, CheckCircle2, Coffee, MessageSquareQuote, QrCode, ShoppingBag, Undo2, Utensils } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { formatOrderId, formatVND } from "@/lib/format"
 import { SegmentedControl } from "@/components/motion/segmented-control"
-import { PREV_ITEM_STATUS } from "@/hooks/useKitchenOrders"
 import type { KdsStatus, KdsOrder } from "@/hooks/useKitchenOrders"
 import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
+import {
+  buildKdsBoardColumns,
+  consolidateServedTickets,
+  formatElapsed,
+  itemOptionsText,
+  paymentActionForOrder,
+  regressTargetFor,
+  sortTicketItemsForDisplay,
+  urgencyLevelFor,
+  type BoardTicket,
+  type PaymentAction,
+  type UrgencyLevel,
+} from "@/lib/kds-ticket-model"
+
+export {
+  consolidateServedTickets,
+  formatElapsed,
+  itemOptionsText,
+  paymentActionForOrder,
+  regressTargetFor,
+  sortTicketItemsForDisplay,
+  urgencyLevelFor,
+  type BoardTicket,
+  type PaymentAction,
+  type UrgencyLevel,
+}
 
 const COLUMNS: { status: KdsStatus; key: "columnNew" | "columnPreparing" | "columnReady"; dot: string }[] = [
   { status: "paid", key: "columnNew", dot: "bg-primary" },
   { status: "preparing", key: "columnPreparing", dot: "bg-amber-600" },
   { status: "ready", key: "columnReady", dot: "bg-success" },
 ]
-
-export function formatElapsed(createdAt: number, now: number) {
-  const seconds = Math.max(0, Math.floor((now - createdAt) / 1000))
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
-}
-
-export type UrgencyLevel = "normal" | "warning" | "critical"
-
-export function urgencyLevelFor(createdAt: number, now: number): UrgencyLevel {
-  const minutes = (now - createdAt) / 60000
-  return minutes >= 15 ? "critical" : minutes >= 10 ? "warning" : "normal"
-}
-
-export type PaymentAction = "confirm-payment" | null
-
-// The old "confirm-pickup-cash" branch (pending_payment + pickup + cash --
-// the pre-serve cash confirmation for a Pickup order placed through the
-// old individual Pay-Now checkout) is gone: Pickup as an order type and
-// the individual cart/checkout flow that could ever create a
-// "pending_payment" order were both deleted earlier in this rebuild
-// (every order now places through place_table_round, dine-in only,
-// always landing at "pending" -- never "pending_payment"). That combination
-// of conditions can no longer occur, so the branch was removed rather than
-// simplified.
-export function paymentActionForOrder(order: KdsOrder): PaymentAction {
-  if (order.status === "served" && order.paymentStatus === "pending") return "confirm-payment"
-  return null
-}
-
-// The item furthest along the preparing->ready->served sequence -- the one
-// a mis-tap most likely just advanced. Mirrors `next` (the first
-// not-yet-served item the main CTA advances) from the opposite end, so a
-// single "back" affordance stays meaningful without tracking a full
-// per-item undo history.
-export function regressTargetFor(order: KdsOrder) {
-  return [...order.items].reverse().find((item) => PREV_ITEM_STATUS[item.status] !== null) ?? null
-}
-
-/**
- * While a ticket is actively being prepared, keeps unfinished items (`preparing`)
- * pinned at the top and sinks already-ticked items (`ready`/`served`) to the bottom
- * (stable order within each group) so baristas never have to scroll past done drinks.
- */
-export function sortTicketItemsForDisplay(
-  items: KdsOrder["items"],
-  isPreparing: boolean
-): KdsOrder["items"] {
-  if (!isPreparing) return items
-  return [
-    ...items.filter((item) => item.status === "preparing"),
-    ...items.filter((item) => item.status !== "preparing"),
-  ]
-}
-
-export function itemOptionsText(item: KdsOrder["items"][number], locale: string): string {
-  const parts: string[] = []
-  if (item.sizeName) parts.push(item.sizeName)
-  for (const modifier of item.modifierNames) parts.push(locale === "vi" ? modifier.nameVi : modifier.nameEn)
-  return parts.join(" · ")
-}
-
-export type BoardTicket = {
-  order: KdsOrder
-  mergedOrders: KdsOrder[]
-}
-
-/**
- * Groups served, unpaid dine-in orders belonging to the same table into a
- * single consolidated payment ticket so staff can hand over multiple rounds
- * during a meal and collect one merged QR / cash bill at the end.
- */
-export function consolidateServedTickets(orders: KdsOrder[]): BoardTicket[] {
-  const result: BoardTicket[] = []
-  const servedByTable = new Map<string, KdsOrder[]>()
-  const slotByTable = new Map<string, number>()
-
-  for (const order of orders) {
-    if (
-      order.orderType === "dine-in" &&
-      order.status === "served" &&
-      order.paymentStatus === "pending" &&
-      order.tableId
-    ) {
-      const existing = servedByTable.get(order.tableId)
-      if (existing) {
-        existing.push(order)
-      } else {
-        servedByTable.set(order.tableId, [order])
-        slotByTable.set(order.tableId, result.length)
-        result.push({ order, mergedOrders: [order] })
-      }
-    } else {
-      result.push({ order, mergedOrders: [order] })
-    }
-  }
-
-  for (const [tableId, group] of servedByTable.entries()) {
-    const sorted = [...group].sort((a, b) => a.createdAt - b.createdAt)
-    const primary = sorted[0]!
-    const merged: KdsOrder =
-      sorted.length === 1
-        ? primary
-        : {
-            ...primary,
-            items: sorted.flatMap((o) => o.items),
-            total: sorted.reduce((sum, o) => sum + o.total, 0),
-          }
-    result[slotByTable.get(tableId)!] = { order: merged, mergedOrders: sorted }
-  }
-
-  // Put tickets still needing completion confirmation ("ready") FIRST,
-  // and tickets already served & awaiting payment ("served") AFTER.
-  return [
-    ...result.filter((ticket) => ticket.order.status !== "served"),
-    ...result.filter((ticket) => ticket.order.status === "served"),
-  ]
-}
-
-function ticketsFor(orders: KdsOrder[], status: KdsStatus): BoardTicket[] {
-  const filtered = orders.filter(
-    (order) =>
-      order.status === status ||
-      (status === "paid" && order.status === "pending_payment") ||
-      (status === "ready" && order.status === "served")
-  )
-  return status === "ready"
-    ? consolidateServedTickets(filtered)
-    : filtered.map((order) => ({ order, mergedOrders: [order] }))
-}
 
 export function KitchenBoard({
   orders,
@@ -167,6 +63,7 @@ export function KitchenBoard({
   const t = useTranslations("KitchenDisplay")
   const locale = useLocale()
   const [mobileColumn, setMobileColumn] = useState<KdsStatus>("paid")
+  const boardColumns = useMemo(() => buildKdsBoardColumns(orders), [orders])
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -176,12 +73,12 @@ export function KitchenBoard({
           layoutId="kds-mobile-columns"
           value={mobileColumn}
           onChange={setMobileColumn}
-          options={COLUMNS.map(({ status, key }) => ({ value: status, label: t(key), badge: ticketsFor(orders, status).length }))}
+          options={COLUMNS.map(({ status, key }) => ({ value: status, label: t(key), badge: boardColumns[status].length }))}
         />
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-3">
         {COLUMNS.map((column, index) => {
-          const tickets = ticketsFor(orders, column.status)
+          const tickets = boardColumns[column.status]
           return (
             <section
               key={column.status}

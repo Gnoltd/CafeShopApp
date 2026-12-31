@@ -11,16 +11,12 @@ import {
   type RealPaymentMethod,
 } from "@/lib/supabase/order-mapping"
 import type { TableInput, TableOccupancyStatus, TableRecord } from "@/lib/supabase/tables-data"
+import { D1DomainError } from "./d1-error"
 
-export class D1KdsError extends Error {
-  readonly code: string
-  readonly status: number
-
+export class D1KdsError extends D1DomainError {
   constructor(code: string, message: string, status: number) {
-    super(message)
+    super(code, message, status)
     this.name = "D1KdsError"
-    this.code = code
-    this.status = status
   }
 }
 

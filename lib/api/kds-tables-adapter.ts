@@ -8,78 +8,65 @@ import type {
 } from "@/lib/supabase/order-kds"
 import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
 import type { TableInput, TableRecord } from "@/lib/supabase/tables-data"
+import { requestJson } from "./http-client"
 import { subscribeOpsRealtime } from "./ops-realtime-client"
 
-async function readJson<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`
-    try {
-      const err = (await response.json()) as { error?: string; code?: string }
-      if (err?.code) message = err.code
-      else if (err?.error) message = err.error
-    } catch {
-      // ignore
-    }
-    throw new Error(message)
-  }
-  return (await response.json()) as T
-}
+const CODE_OPTS = { preferCodeMessage: true } as const
 
 export function createApiKdsPreparationAdapter(): KdsPreparationPort {
   return {
+    async getKdsSnapshot(): Promise<{
+      kitchenOrders: KdsOrderRow[]
+      pendingPaymentOrders: KdsOrderRow[]
+    }> {
+      return requestJson("/api/staff/kds/orders", CODE_OPTS)
+    },
+
     async getKitchenOrders(): Promise<KdsOrderRow[]> {
-      const data = await readJson<{ kitchenOrders: KdsOrderRow[] }>(
-        await fetch("/api/staff/kds/orders", { credentials: "same-origin" })
+      const data = await requestJson<{ kitchenOrders: KdsOrderRow[] }>(
+        "/api/staff/kds/orders",
+        CODE_OPTS
       )
       return data.kitchenOrders
     },
 
     async getPendingPaymentOrders(): Promise<KdsOrderRow[]> {
-      const data = await readJson<{ pendingPaymentOrders: KdsOrderRow[] }>(
-        await fetch("/api/staff/kds/orders", { credentials: "same-origin" })
+      const data = await requestJson<{ pendingPaymentOrders: KdsOrderRow[] }>(
+        "/api/staff/kds/orders",
+        CODE_OPTS
       )
       return data.pendingPaymentOrders
     },
 
     async updateItemStatus(itemId: string, newStatus: OrderItemStatus): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/staff/kds/items/${encodeURIComponent(itemId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ status: newStatus }),
-        })
-      )
+      await requestJson<{ ok: boolean }>(`/api/staff/kds/items/${encodeURIComponent(itemId)}`, {
+        ...CODE_OPTS,
+        method: "PATCH",
+        body: { status: newStatus },
+      })
     },
 
     async markOrdersServed(orderIds: string[]): Promise<void> {
       if (orderIds.length === 0) return
-      await readJson<{ ok: boolean }>(
-        await fetch("/api/staff/kds/serve", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ orderIds }),
-        })
-      )
+      await requestJson<{ ok: boolean }>("/api/staff/kds/serve", {
+        ...CODE_OPTS,
+        method: "POST",
+        body: { orderIds },
+      })
     },
 
     async confirmOrder(orderId: string): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/staff/kds/orders/${encodeURIComponent(orderId)}/confirm`, {
-          method: "POST",
-          credentials: "same-origin",
-        })
+      await requestJson<{ ok: boolean }>(
+        `/api/staff/kds/orders/${encodeURIComponent(orderId)}/confirm`,
+        { ...CODE_OPTS, method: "POST" }
       )
     },
 
     async recallLastCompletedOrder(): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch("/api/staff/kds/recall", {
-          method: "POST",
-          credentials: "same-origin",
-        })
-      )
+      await requestJson<{ ok: boolean }>("/api/staff/kds/recall", {
+        ...CODE_OPTS,
+        method: "POST",
+      })
     },
 
     subscribe({ onChange, onConnectionChange }) {
@@ -96,36 +83,25 @@ export function createApiTableSettlementAdapter(): TableSettlementPort {
   return {
     async serveOrders(orderIds: string[]): Promise<void> {
       if (orderIds.length === 0) return
-      await readJson<{ ok: boolean }>(
-        await fetch("/api/staff/kds/serve", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ orderIds }),
-        })
-      )
+      await requestJson<{ ok: boolean }>("/api/staff/kds/serve", {
+        ...CODE_OPTS,
+        method: "POST",
+        body: { orderIds },
+      })
     },
 
     async settleTable(tableId: string, method: RealPaymentMethod = "cash"): Promise<number> {
-      const data = await readJson<{ settledCount: number }>(
-        await fetch(`/api/staff/tables/${encodeURIComponent(tableId)}/settle`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ method }),
-        })
+      const data = await requestJson<{ settledCount: number }>(
+        `/api/staff/tables/${encodeURIComponent(tableId)}/settle`,
+        { ...CODE_OPTS, method: "POST", body: { method } }
       )
       return data.settledCount
     },
 
     async settleOrder(order: SettleableOrder, method: RealPaymentMethod = "cash"): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/staff/kds/orders/${encodeURIComponent(order.id)}/settle`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ status: order.status, method }),
-        })
+      await requestJson<{ ok: boolean }>(
+        `/api/staff/kds/orders/${encodeURIComponent(order.id)}/settle`,
+        { ...CODE_OPTS, method: "POST", body: { status: order.status, method } }
       )
     },
 
@@ -136,17 +112,17 @@ export function createApiTableSettlementAdapter(): TableSettlementPort {
         return
       }
       const [primary, ...rest] = orders
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/staff/kds/orders/${encodeURIComponent(primary!.id)}/settle`, {
+      await requestJson<{ ok: boolean }>(
+        `/api/staff/kds/orders/${encodeURIComponent(primary!.id)}/settle`,
+        {
+          ...CODE_OPTS,
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
+          body: {
             status: "served",
             method,
             mergeOrderIds: rest.map((o) => o.id),
-          }),
-        })
+          },
+        }
       )
     },
   }
@@ -156,8 +132,9 @@ export function createApiRevenueAdapter(): RevenuePort {
   return {
     async getPaidOrders(fromIso: string, toIso: string): Promise<KdsOrderRow[]> {
       const params = new URLSearchParams({ from: fromIso, to: toIso })
-      const data = await readJson<{ orders: KdsOrderRow[] }>(
-        await fetch(`/api/admin/revenue?${params.toString()}`, { credentials: "same-origin" })
+      const data = await requestJson<{ orders: KdsOrderRow[] }>(
+        `/api/admin/revenue?${params.toString()}`,
+        CODE_OPTS
       )
       return data.orders
     },
@@ -168,20 +145,15 @@ export async function fetchApiStaffTables(): Promise<{
   tables: TableRecord[]
   activeSessionTableIds: string[]
 }> {
-  return readJson<{ tables: TableRecord[]; activeSessionTableIds: string[] }>(
-    await fetch("/api/staff/tables", { credentials: "same-origin" })
-  )
+  return requestJson("/api/staff/tables", CODE_OPTS)
 }
 
 export async function createApiTable(input: TableInput): Promise<TableRecord> {
-  const data = await readJson<{ table: TableRecord }>(
-    await fetch("/api/staff/tables", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify(input),
-    })
-  )
+  const data = await requestJson<{ table: TableRecord }>("/api/staff/tables", {
+    ...CODE_OPTS,
+    method: "POST",
+    body: input,
+  })
   return data.table
 }
 
@@ -189,23 +161,17 @@ export async function updateApiTable(
   id: string,
   patch: { number?: string; locationVi?: string; locationEn?: string }
 ): Promise<TableRecord> {
-  const data = await readJson<{ table: TableRecord }>(
-    await fetch(`/api/staff/tables/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify(patch),
-    })
+  const data = await requestJson<{ table: TableRecord }>(
+    `/api/staff/tables/${encodeURIComponent(id)}`,
+    { ...CODE_OPTS, method: "PATCH", body: patch }
   )
   return data.table
 }
 
 export async function regenerateApiTableQrToken(id: string): Promise<TableRecord> {
-  const data = await readJson<{ table: TableRecord }>(
-    await fetch(`/api/staff/tables/${encodeURIComponent(id)}/qr`, {
-      method: "POST",
-      credentials: "same-origin",
-    })
+  const data = await requestJson<{ table: TableRecord }>(
+    `/api/staff/tables/${encodeURIComponent(id)}/qr`,
+    { ...CODE_OPTS, method: "POST" }
   )
   return data.table
 }

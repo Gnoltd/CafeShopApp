@@ -1,4 +1,5 @@
 import type { StaffMember, StaffRole, CreateStaffInput, UpdateStaffInput } from "@/lib/supabase/staff-data"
+import { D1DomainError } from "./d1-error"
 
 export const CF_SESSION_COOKIE_NAME = "phadincafe_session"
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -33,17 +34,12 @@ export type AuthFailureCode =
   | "cannot_disable_self"
   | "not_found"
 
-export class CloudflareAuthError extends Error {
-  readonly code: AuthFailureCode
-  readonly status: number
-  readonly retryAfterSeconds?: number
+export class CloudflareAuthError extends D1DomainError {
+  declare readonly code: AuthFailureCode
 
   constructor(code: AuthFailureCode, message: string, status: number, retryAfterSeconds?: number) {
-    super(message)
+    super(code, message, status, retryAfterSeconds)
     this.name = "CloudflareAuthError"
-    this.code = code
-    this.status = status
-    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 

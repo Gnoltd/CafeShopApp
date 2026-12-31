@@ -1,14 +1,5 @@
 import type { CreateStaffInput, StaffMember, UpdateStaffInput } from "@/lib/supabase/staff-data"
-
-async function parseError(response: Response): Promise<Error> {
-  try {
-    const data = (await response.json()) as { error?: string }
-    if (data?.error) return new Error(data.error)
-  } catch {
-    // Fallback to HTTP status text
-  }
-  return new Error(`Request failed (${response.status})`)
-}
+import { requestJson } from "./http-client"
 
 export async function fetchCurrentStaffUser(): Promise<{
   id: string
@@ -30,20 +21,14 @@ export async function loginWithCloudflareAuth(
   password: string,
   turnstileToken?: string
 ): Promise<{ user: { id: string; email: string; fullName: string; role: string } }> {
-  const response = await fetch("/api/auth/login", {
+  return requestJson("/api/auth/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify({
+    body: {
       email,
       password,
       ...(turnstileToken ? { turnstileToken, "cf-turnstile-response": turnstileToken } : {}),
-    }),
+    },
   })
-  if (!response.ok) throw await parseError(response)
-  return (await response.json()) as {
-    user: { id: string; email: string; fullName: string; role: string }
-  }
 }
 
 export async function logoutCloudflareAuth(): Promise<void> {
@@ -51,31 +36,22 @@ export async function logoutCloudflareAuth(): Promise<void> {
 }
 
 export async function fetchApiStaffMembers(): Promise<StaffMember[]> {
-  const response = await fetch("/api/admin/staff", { credentials: "same-origin" })
-  if (!response.ok) throw await parseError(response)
-  const data = (await response.json()) as { staff: StaffMember[] }
+  const data = await requestJson<{ staff: StaffMember[] }>("/api/admin/staff")
   return data.staff ?? []
 }
 
 export async function updateApiStaffMember(id: string, input: UpdateStaffInput): Promise<void> {
-  const response = await fetch(`/api/admin/staff/${encodeURIComponent(id)}`, {
+  await requestJson(`/api/admin/staff/${encodeURIComponent(id)}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify(input),
+    body: input,
   })
-  if (!response.ok) throw await parseError(response)
 }
 
 export async function createApiStaffAccount(
   input: CreateStaffInput
 ): Promise<{ userId: string; temporaryPassword: string }> {
-  const response = await fetch("/api/admin/staff", {
+  return requestJson("/api/admin/staff", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify(input),
+    body: input,
   })
-  if (!response.ok) throw await parseError(response)
-  return (await response.json()) as { userId: string; temporaryPassword: string }
 }

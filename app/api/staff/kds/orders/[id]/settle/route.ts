@@ -1,22 +1,14 @@
-import type { NextRequest } from "next/server"
-import { jsonNoStore, requireApiSession } from "@/lib/cloudflare/api-auth"
 import {
-  D1KdsError,
   confirmD1CashPayment,
   confirmD1ConsolidatedOrderPayment,
 } from "@/lib/cloudflare/kds-tables-d1"
 import { notifyOpsHub } from "@/lib/cloudflare/realtime-notify"
+import { withStaffRoute } from "@/lib/cloudflare/route-handler"
 import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
-  try {
-    const auth = await requireApiSession(request, ["staff", "manager", "admin"])
-    if (!auth.ok) return auth.response
-
-    const { id } = await context.params
+export const POST = withStaffRoute<{ id: string }>(
+  ["staff", "manager", "admin"],
+  async ({ request, db, params }) => {
     const body = (await request.json().catch(() => null)) as
       | { status?: unknown; method?: unknown; mergeOrderIds?: unknown }
       | null
@@ -26,18 +18,13 @@ export async function POST(
       : []
 
     if (body?.status === "served") {
-      const result = await confirmD1ConsolidatedOrderPayment(auth.db, [id, ...mergeOrderIds], method)
+      const result = await confirmD1ConsolidatedOrderPayment(db, [params.id, ...mergeOrderIds], method)
       await notifyOpsHub({ topic: "all", type: "order.settled" })
-      return jsonNoStore({ ok: true, ...result })
+      return { ok: true, ...result }
     }
 
-    await confirmD1CashPayment(auth.db, id)
+    await confirmD1CashPayment(db, params.id)
     await notifyOpsHub({ topic: "all", type: "order.settled" })
-    return jsonNoStore({ ok: true })
-  } catch (error) {
-    if (error instanceof D1KdsError) {
-      return jsonNoStore({ error: error.message, code: error.code }, { status: error.status })
-    }
-    return jsonNoStore({ error: "Internal server error" }, { status: 500 })
+    return { ok: true }
   }
-}
+)

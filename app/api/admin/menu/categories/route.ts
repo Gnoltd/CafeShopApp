@@ -1,40 +1,24 @@
-import type { NextRequest } from "next/server"
-import { jsonNoStore, requireApiSession } from "@/lib/cloudflare/api-auth"
-import { createD1Category, D1MenuError, getD1Categories } from "@/lib/cloudflare/menu-d1"
+import { createD1Category, getD1Categories } from "@/lib/cloudflare/menu-d1"
+import { withStaffRoute } from "@/lib/cloudflare/route-handler"
 
-export async function GET(request: NextRequest) {
-  try {
-    const auth = await requireApiSession(request, ["manager", "admin"])
-    if (!auth.ok) return auth.response
-    const categories = await getD1Categories(auth.db)
-    return jsonNoStore({ categories })
-  } catch (error) {
-    if (error instanceof D1MenuError) {
-      return jsonNoStore({ error: error.message, code: error.code }, { status: error.status })
-    }
-    return jsonNoStore({ error: "Internal server error" }, { status: 500 })
-  }
-}
+const MENU_ROLES = ["manager", "admin"] as const
 
-export async function POST(request: NextRequest) {
-  try {
-    const auth = await requireApiSession(request, ["manager", "admin"])
-    if (!auth.ok) return auth.response
+export const GET = withStaffRoute(MENU_ROLES, async ({ db }) => ({
+  categories: await getD1Categories(db),
+}))
 
+export const POST = withStaffRoute(
+  MENU_ROLES,
+  async ({ request, db }) => {
     const body = (await request.json().catch(() => null)) as
       | { nameVi?: unknown; nameEn?: unknown; sortOrder?: unknown }
       | null
-
-    const category = await createD1Category(auth.db, {
+    const category = await createD1Category(db, {
       nameVi: typeof body?.nameVi === "string" ? body.nameVi : "",
       nameEn: typeof body?.nameEn === "string" ? body.nameEn : "",
       sortOrder: typeof body?.sortOrder === "number" ? body.sortOrder : 0,
     })
-    return jsonNoStore({ category }, { status: 201 })
-  } catch (error) {
-    if (error instanceof D1MenuError) {
-      return jsonNoStore({ error: error.message, code: error.code }, { status: error.status })
-    }
-    return jsonNoStore({ error: "Internal server error" }, { status: 500 })
-  }
-}
+    return { category }
+  },
+  { successStatus: 201 }
+)

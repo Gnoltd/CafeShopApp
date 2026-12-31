@@ -198,6 +198,15 @@ export async function recallLastCompletedOrder(supabase: SupabaseClient): Promis
 export interface KdsPreparationPort {
   getKitchenOrders: () => Promise<KdsOrderRow[]>
   getPendingPaymentOrders: () => Promise<KdsOrderRow[]>
+  /**
+   * Optional single-trip snapshot returning both active KDS tickets and pending
+   * cash payment orders in one fetch (used by the Cloudflare HTTP adapter to avoid
+   * double GET /api/staff/kds/orders on every refresh).
+   */
+  getKdsSnapshot?: () => Promise<{
+    kitchenOrders: KdsOrderRow[]
+    pendingPaymentOrders: KdsOrderRow[]
+  }>
   updateItemStatus: (itemId: string, newStatus: OrderItemStatus) => Promise<void>
   markOrdersServed: (orderIds: string[]) => Promise<void>
   recallLastCompletedOrder: () => Promise<void>

@@ -13,6 +13,7 @@ import {
   type ModifierGroupInput,
 } from "@/lib/supabase/menu-data"
 import type { ShopSettings, ShopSettingsInput } from "@/lib/supabase/settings-data"
+import { D1DomainError } from "./d1-error"
 
 type D1CategoryRow = {
   id: string
@@ -72,15 +73,10 @@ type D1ShopSettingsRow = {
 
 const VALID_ICONS: ReadonlySet<string> = new Set(["coffee", "cup-soda", "cookie", "milk"])
 
-export class D1MenuError extends Error {
-  readonly code: string
-  readonly status: number
-
+export class D1MenuError extends D1DomainError {
   constructor(code: string, message: string, status: number) {
-    super(message)
+    super(code, message, status)
     this.name = "D1MenuError"
-    this.code = code
-    this.status = status
   }
 }
 

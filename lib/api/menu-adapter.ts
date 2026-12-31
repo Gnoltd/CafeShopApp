@@ -1,198 +1,158 @@
-import {
-  saveMenuItemWithPort,
-  type CategoryInput,
-  type CategoryUpdateInput,
-  type MenuCategory,
-  type MenuItem,
-  type MenuItemInput,
-  type MenuItemSizeInput,
-  type MenuModifierGroup,
-  type MenuPort,
-  type ModifierGroupInput,
+import type {
+  CategoryInput,
+  CategoryUpdateInput,
+  MenuCategory,
+  MenuItem,
+  MenuItemInput,
+  MenuItemSizeInput,
+  MenuModifierGroup,
+  MenuPort,
+  ModifierGroupInput,
+  SaveMenuItemInput,
 } from "@/lib/supabase/menu-data"
-
-async function readJson<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`
-    try {
-      const err = (await response.json()) as { error?: string }
-      if (err?.error) message = err.error
-    } catch {
-      // ignore non-JSON body
-    }
-    throw new Error(message)
-  }
-  return (await response.json()) as T
-}
+import { requestJson, requestJsonOrNull } from "./http-client"
 
 export function createApiMenuAdapter(): MenuPort {
   const adapter: MenuPort = {
     async getCategories(): Promise<MenuCategory[]> {
-      const data = await readJson<{ categories: MenuCategory[] }>(
-        await fetch("/api/admin/menu/categories", { credentials: "same-origin" })
-      )
+      const data = await requestJson<{ categories: MenuCategory[] }>("/api/admin/menu/categories")
       return data.categories
     },
 
     async getMenuItems(): Promise<MenuItem[]> {
-      const data = await readJson<{ items: MenuItem[] }>(
-        await fetch("/api/admin/menu/items", { credentials: "same-origin" })
-      )
+      const data = await requestJson<{ items: MenuItem[] }>("/api/admin/menu/items")
       return data.items
     },
 
     async getMenuItemById(id: string): Promise<MenuItem | null> {
-      const response = await fetch(`/api/admin/menu/items/${encodeURIComponent(id)}`, {
-        credentials: "same-origin",
-      })
-      if (response.status === 404) return null
-      const data = await readJson<{ item: MenuItem | null }>(response)
-      return data.item
+      const data = await requestJsonOrNull<{ item: MenuItem | null }>(
+        `/api/admin/menu/items/${encodeURIComponent(id)}`
+      )
+      return data?.item ?? null
     },
 
     async createCategory(input: CategoryInput): Promise<MenuCategory> {
-      const data = await readJson<{ category: MenuCategory }>(
-        await fetch("/api/admin/menu/categories", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify(input),
-        })
-      )
+      const data = await requestJson<{ category: MenuCategory }>("/api/admin/menu/categories", {
+        method: "POST",
+        body: input,
+      })
       return data.category
     },
 
     async updateCategory(id: string, input: CategoryUpdateInput): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/admin/menu/categories/${encodeURIComponent(id)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify(input),
-        })
-      )
+      await requestJson<{ ok: boolean }>(`/api/admin/menu/categories/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: input,
+      })
     },
 
     async deleteCategory(id: string): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/admin/menu/categories/${encodeURIComponent(id)}`, {
-          method: "DELETE",
-          credentials: "same-origin",
-        })
-      )
+      await requestJson<{ ok: boolean }>(`/api/admin/menu/categories/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      })
     },
 
     async createMenuItem(input: MenuItemInput): Promise<MenuItem> {
-      const data = await readJson<{ item: MenuItem }>(
-        await fetch("/api/admin/menu/items", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify(input),
-        })
-      )
+      const data = await requestJson<{ item: MenuItem }>("/api/admin/menu/items", {
+        method: "POST",
+        body: input,
+      })
       return data.item
     },
 
     async updateMenuItem(id: string, input: MenuItemInput): Promise<MenuItem> {
-      const data = await readJson<{ item: MenuItem }>(
-        await fetch(`/api/admin/menu/items/${encodeURIComponent(id)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify(input),
-        })
+      const data = await requestJson<{ item: MenuItem }>(
+        `/api/admin/menu/items/${encodeURIComponent(id)}`,
+        { method: "PATCH", body: input }
       )
       return data.item
     },
 
     async deleteMenuItem(id: string): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/admin/menu/items/${encodeURIComponent(id)}`, {
-          method: "DELETE",
-          credentials: "same-origin",
-        })
-      )
+      await requestJson<{ ok: boolean }>(`/api/admin/menu/items/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      })
     },
 
     async getModifierGroups(): Promise<MenuModifierGroup[]> {
-      const data = await readJson<{ modifierGroups: MenuModifierGroup[] }>(
-        await fetch("/api/admin/menu/modifiers", { credentials: "same-origin" })
+      const data = await requestJson<{ modifierGroups: MenuModifierGroup[] }>(
+        "/api/admin/menu/modifiers"
       )
       return data.modifierGroups
     },
 
     async createModifierGroup(input: ModifierGroupInput): Promise<MenuModifierGroup> {
-      const data = await readJson<{ modifierGroup: MenuModifierGroup }>(
-        await fetch("/api/admin/menu/modifiers", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify(input),
-        })
+      const data = await requestJson<{ modifierGroup: MenuModifierGroup }>(
+        "/api/admin/menu/modifiers",
+        { method: "POST", body: input }
       )
       return data.modifierGroup
     },
 
-    async updateModifierGroup(groupId: string, input: ModifierGroupInput): Promise<MenuModifierGroup> {
-      const data = await readJson<{ modifierGroup: MenuModifierGroup }>(
-        await fetch(`/api/admin/menu/modifiers/${encodeURIComponent(groupId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify(input),
-        })
+    async updateModifierGroup(
+      groupId: string,
+      input: ModifierGroupInput
+    ): Promise<MenuModifierGroup> {
+      const data = await requestJson<{ modifierGroup: MenuModifierGroup }>(
+        `/api/admin/menu/modifiers/${encodeURIComponent(groupId)}`,
+        { method: "PATCH", body: input }
       )
       return data.modifierGroup
     },
 
     async setItemModifierGroups(itemId: string, groupIds: string[]): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/admin/menu/items/${encodeURIComponent(itemId)}/links`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ modifierGroupIds: groupIds }),
-        })
+      await requestJson<{ ok: boolean }>(
+        `/api/admin/menu/items/${encodeURIComponent(itemId)}/links`,
+        { method: "PUT", body: { modifierGroupIds: groupIds } }
       )
     },
 
     async setItemCategories(itemId: string, categoryIds: string[]): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/admin/menu/items/${encodeURIComponent(itemId)}/links`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ categoryIds }),
-        })
+      await requestJson<{ ok: boolean }>(
+        `/api/admin/menu/items/${encodeURIComponent(itemId)}/links`,
+        { method: "PUT", body: { categoryIds } }
       )
     },
 
     async setItemSizes(itemId: string, sizes: MenuItemSizeInput[]): Promise<void> {
-      await readJson<{ ok: boolean }>(
-        await fetch(`/api/admin/menu/items/${encodeURIComponent(itemId)}/links`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ sizes }),
-        })
+      await requestJson<{ ok: boolean }>(
+        `/api/admin/menu/items/${encodeURIComponent(itemId)}/links`,
+        { method: "PUT", body: { sizes } }
       )
     },
 
     async uploadMenuItemImage(file: File): Promise<string> {
       const formData = new FormData()
       formData.append("file", file)
-      const data = await readJson<{ url: string }>(
-        await fetch("/api/admin/menu/upload", {
-          method: "POST",
-          credentials: "same-origin",
-          body: formData,
-        })
-      )
+      const data = await requestJson<{ url: string }>("/api/admin/menu/upload", {
+        method: "POST",
+        formData,
+      })
       return data.url
     },
 
-    saveMenuItem: (input) => saveMenuItemWithPort(adapter, input),
+    // Deepened single-PUT link commit: saves item + uploads optional image, then
+    // commits categories, modifierGroups, and sizes in ONE PUT (2 HTTP trips instead of 5).
+    async saveMenuItem(input: SaveMenuItemInput): Promise<MenuItem> {
+      const itemInput: MenuItemInput = input.imageFile
+        ? { ...input.item, imageUrl: await adapter.uploadMenuItemImage(input.imageFile) }
+        : input.item
+      const saved = input.editingId
+        ? await adapter.updateMenuItem(input.editingId, itemInput)
+        : await adapter.createMenuItem(itemInput)
+      const linksRes = await requestJson<{ ok: boolean; item?: MenuItem | null }>(
+        `/api/admin/menu/items/${encodeURIComponent(saved.id)}/links`,
+        {
+          method: "PUT",
+          body: {
+            categoryIds: itemInput.categoryIds,
+            modifierGroupIds: input.extraGroupIds,
+            sizes: input.sizes,
+          },
+        }
+      )
+      return linksRes.item ?? saved
+    },
   }
 
   return adapter

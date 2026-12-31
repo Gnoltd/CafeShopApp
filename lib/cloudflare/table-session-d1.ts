@@ -1,4 +1,5 @@
 import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
+import { D1DomainError } from "./d1-error"
 import type { TableOccupancyStatus, TableRecord } from "@/lib/supabase/tables-data"
 import type {
   AddCartItemInput,
@@ -12,15 +13,10 @@ import type {
 const MAX_CART_LINES_PER_SESSION = 40
 const MAX_ITEM_QUANTITY = 99
 
-export class D1TableSessionError extends Error {
-  readonly code: string
-  readonly status: number
-
+export class D1TableSessionError extends D1DomainError {
   constructor(code: string, message: string, status: number) {
-    super(message)
+    super(code, message, status)
     this.name = "D1TableSessionError"
-    this.code = code
-    this.status = status
   }
 }
 
@@ -75,6 +71,33 @@ export async function incrementD1TableScanCount(db: D1Database, tableId: string)
     .first<D1TableRow>()
   if (!row) {
     throw new D1TableSessionError("table_not_found", `table ${tableId} not found`, 404)
+  }
+  return mapTable(row, false)
+}
+
+/**
+ * Atomically authorizes via `qr_code_token` and increments `scan_count` in a single D1 round-trip,
+ * returning only the 7 safe columns (never `qr_code_token`).
+ */
+export async function incrementD1TableScanCountByQrToken(
+  db: D1Database,
+  qrToken: string
+): Promise<TableRecord> {
+  const token = qrToken.trim()
+  if (!token) {
+    throw new D1TableSessionError("table_not_found", "table_not_found", 404)
+  }
+  const row = await db
+    .prepare(
+      `UPDATE tables
+       SET scan_count = scan_count + 1
+       WHERE qr_code_token = ?
+       RETURNING id, table_number, location_vi, location_en, status, cleaning_notified_at, scan_count`
+    )
+    .bind(token)
+    .first<D1TableRow>()
+  if (!row) {
+    throw new D1TableSessionError("table_not_found", "table_not_found", 404)
   }
   return mapTable(row, false)
 }
@@ -258,129 +281,217 @@ export async function getD1TableSession(db: D1Database, qrToken: string): Promis
   }
 }
 
+export type MatchedModifierRow = {
+  id: string
+  price_delta: number
+  modifier_group_id: string
+  max_selections: number
+}
+
+/**
+ * Pure in-process validation and server-side pricing for a Draft Cart addition.
+ */
+export function computeValidatedCartUnitPrice(params: {
+  basePrice: number
+  sizeDelta: number
+  requestedModifierIds: readonly string[]
+  matchedModifiers: readonly MatchedModifierRow[]
+}): number {
+  if (params.matchedModifiers.length !== params.requestedModifierIds.length) {
+    throw new D1TableSessionError(
+      "invalid_modifier_for_menu_item",
+      "invalid_modifier_for_menu_item",
+      400
+    )
+  }
+
+  let modifierDelta = 0
+  const countByGroup = new Map<string, { count: number; max: number }>()
+  for (const m of params.matchedModifiers) {
+    modifierDelta += m.price_delta
+    const entry = countByGroup.get(m.modifier_group_id) ?? { count: 0, max: m.max_selections }
+    entry.count += 1
+    if (entry.count > entry.max) {
+      throw new D1TableSessionError(
+        "too_many_modifiers_for_group",
+        "too_many_modifiers_for_group",
+        400
+      )
+    }
+    countByGroup.set(m.modifier_group_id, entry)
+  }
+
+  return params.basePrice + params.sizeDelta + modifierDelta
+}
+
 export async function addD1CartItem(
   db: D1Database,
   qrToken: string,
   input: AddCartItemInput
 ): Promise<string> {
   const quantity = input.quantity ?? 1
-  if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 99) {
+  if (!Number.isInteger(quantity) || quantity <= 0 || quantity > MAX_ITEM_QUANTITY) {
     throw new D1TableSessionError("invalid_quantity", "invalid_quantity", 400)
   }
 
-  const table = await resolveTableByToken(db, qrToken)
-  if (table.status === "cleaning") {
-    throw new D1TableSessionError("table_is_cleaning", "table_is_cleaning", 409)
-  }
-
-  const menuItem = await db
-    .prepare("SELECT id, base_price, is_available FROM menu_items WHERE id = ?")
-    .bind(input.menuItemId)
-    .first<{ id: string; base_price: number; is_available: number }>()
-
-  if (!menuItem || menuItem.is_available !== 1) {
-    throw new D1TableSessionError("menu_item_unavailable", "menu_item_unavailable", 400)
-  }
-
-  let sizeDelta = 0
-  const sizeId = input.sizeId ?? null
-  if (sizeId) {
-    const size = await db
-      .prepare("SELECT id, price_delta FROM menu_item_sizes WHERE id = ? AND menu_item_id = ?")
-      .bind(sizeId, menuItem.id)
-      .first<{ id: string; price_delta: number }>()
-    if (!size) {
-      throw new D1TableSessionError("invalid_size", "invalid_size", 400)
-    }
-    sizeDelta = size.price_delta
-  }
-
-  // Validate modifiers: no duplicates, must belong to item, respect group max_selections.
   const rawModifiers = input.modifierIds ?? []
   const sortedModifiers = [...rawModifiers].sort()
   if (new Set(sortedModifiers).size !== sortedModifiers.length) {
     throw new D1TableSessionError("duplicate_modifier", "duplicate_modifier", 400)
   }
 
-  let modifierDelta = 0
-  if (sortedModifiers.length > 0) {
-    const placeholders = sortedModifiers.map(() => "?").join(", ")
-    const modRows = await db
+  const sizeId = input.sizeId ?? null
+
+  // Batch all independent pre-write lookups into ONE D1 round-trip.
+  const preReadStatements: D1PreparedStatement[] = []
+  const enqueueRead = (stmt: D1PreparedStatement): number => preReadStatements.push(stmt) - 1
+
+  const tableSlot = enqueueRead(
+    db
       .prepare(
-        `SELECT m.id, m.price_delta, m.modifier_group_id, mg.max_selections
-         FROM modifiers m
-         JOIN modifier_groups mg ON mg.id = m.modifier_group_id
-         JOIN menu_item_modifier_groups mimg
-           ON mimg.modifier_group_id = mg.id AND mimg.menu_item_id = ?
-         WHERE m.id IN (${placeholders})`
+        `SELECT t.id, t.status, ts.id AS active_session_id, ts.payment_pending
+         FROM tables t
+         LEFT JOIN table_sessions ts ON ts.table_id = t.id AND ts.status = 'active'
+         WHERE t.qr_code_token = ?
+         LIMIT 1`
       )
-      .bind(menuItem.id, ...sortedModifiers)
-      .all<{ id: string; price_delta: number; modifier_group_id: string; max_selections: number }>()
+      .bind(qrToken.trim())
+  )
+  const itemSlot = enqueueRead(
+    db
+      .prepare("SELECT id, base_price, is_available FROM menu_items WHERE id = ?")
+      .bind(input.menuItemId)
+  )
+  const sizeSlot = sizeId
+    ? enqueueRead(
+        db
+          .prepare("SELECT id, price_delta FROM menu_item_sizes WHERE id = ? AND menu_item_id = ?")
+          .bind(sizeId, input.menuItemId)
+      )
+    : undefined
+  const modSlot =
+    sortedModifiers.length > 0
+      ? enqueueRead(
+          db
+            .prepare(
+              `SELECT m.id, m.price_delta, m.modifier_group_id, mg.max_selections
+               FROM modifiers m
+               JOIN modifier_groups mg ON mg.id = m.modifier_group_id
+               JOIN menu_item_modifier_groups mimg
+                 ON mimg.modifier_group_id = mg.id AND mimg.menu_item_id = ?
+               WHERE m.id IN (${sortedModifiers.map(() => "?").join(", ")})`
+            )
+            .bind(input.menuItemId, ...sortedModifiers)
+        )
+      : undefined
 
-    const matched = modRows.results ?? []
-    if (matched.length !== sortedModifiers.length) {
-      throw new D1TableSessionError("invalid_modifier_for_menu_item", "invalid_modifier_for_menu_item", 400)
-    }
+  const preReadResults = await db.batch(preReadStatements)
+  const tableRow = (preReadResults[tableSlot]?.results?.[0] ?? null) as {
+    id: string
+    status: TableOccupancyStatus
+    active_session_id: string | null
+    payment_pending: number | null
+  } | null
 
-    const countByGroup = new Map<string, { count: number; max: number }>()
-    for (const m of matched) {
-      modifierDelta += m.price_delta
-      const entry = countByGroup.get(m.modifier_group_id) ?? { count: 0, max: m.max_selections }
-      entry.count += 1
-      if (entry.count > entry.max) {
-        throw new D1TableSessionError("too_many_modifiers_for_group", "too_many_modifiers_for_group", 400)
-      }
-      countByGroup.set(m.modifier_group_id, entry)
-    }
+  if (!tableRow) {
+    throw new D1TableSessionError("table_not_found", "table_not_found", 404)
+  }
+  if (tableRow.status === "cleaning") {
+    throw new D1TableSessionError("table_is_cleaning", "table_is_cleaning", 409)
   }
 
-  const unitPrice = menuItem.base_price + sizeDelta + modifierDelta
+  const menuItem = (preReadResults[itemSlot]?.results?.[0] ?? null) as {
+    id: string
+    base_price: number
+    is_available: number
+  } | null
+  if (!menuItem || menuItem.is_available !== 1) {
+    throw new D1TableSessionError("menu_item_unavailable", "menu_item_unavailable", 400)
+  }
+
+  let sizeDelta = 0
+  if (sizeSlot !== undefined) {
+    const size = (preReadResults[sizeSlot]?.results?.[0] ?? null) as {
+      id: string
+      price_delta: number
+    } | null
+    if (!size) {
+      throw new D1TableSessionError("invalid_size", "invalid_size", 400)
+    }
+    sizeDelta = size.price_delta
+  }
+
+  const matchedModifiers =
+    modSlot !== undefined
+      ? ((preReadResults[modSlot]?.results ?? []) as MatchedModifierRow[])
+      : []
+
+  const unitPrice = computeValidatedCartUnitPrice({
+    basePrice: menuItem.base_price,
+    sizeDelta,
+    requestedModifierIds: sortedModifiers,
+    matchedModifiers,
+  })
   const normalizedNote = input.note?.trim() ? input.note.trim().slice(0, 300) : null
   const modifierIdsJson = JSON.stringify(sortedModifiers)
 
-  // Find or create active table session.
-  let session = await db
-    .prepare("SELECT id, payment_pending FROM table_sessions WHERE table_id = ? AND status = 'active' LIMIT 1")
-    .bind(table.id)
-    .first<{ id: string; payment_pending: number }>()
-
-  if (session?.payment_pending === 1) {
+  if (tableRow.payment_pending === 1) {
     throw new D1TableSessionError("payment_in_progress", "payment_in_progress", 409)
   }
 
-  if (!session) {
+  let sessionId = tableRow.active_session_id
+  if (!sessionId) {
     const newSessionId = crypto.randomUUID()
-    await db.batch([
+    const createdBatch = await db.batch([
       db
         .prepare("INSERT OR IGNORE INTO table_sessions (id, table_id, status) VALUES (?, ?, 'active')")
-        .bind(newSessionId, table.id),
+        .bind(newSessionId, tableRow.id),
       db
-        .prepare("UPDATE tables SET status = 'occupied', cleaning_notified_at = NULL WHERE id = ? AND status = 'available'")
-        .bind(table.id),
+        .prepare(
+          "UPDATE tables SET status = 'occupied', cleaning_notified_at = NULL WHERE id = ? AND status = 'available'"
+        )
+        .bind(tableRow.id),
+      db
+        .prepare("SELECT id, payment_pending FROM table_sessions WHERE table_id = ? AND status = 'active' LIMIT 1")
+        .bind(tableRow.id),
     ])
-    session = await db
-      .prepare("SELECT id, payment_pending FROM table_sessions WHERE table_id = ? AND status = 'active' LIMIT 1")
-      .bind(table.id)
-      .first<{ id: string; payment_pending: number }>()
-    if (!session) {
+    const createdSession = (createdBatch[2]?.results?.[0] ?? null) as {
+      id: string
+      payment_pending: number
+    } | null
+    if (!createdSession) {
       throw new D1TableSessionError("no_active_session", "Failed to initialize table session", 500)
     }
+    if (createdSession.payment_pending === 1) {
+      throw new D1TableSessionError("payment_in_progress", "payment_in_progress", 409)
+    }
+    sessionId = createdSession.id
   }
 
-  // Merge into existing matching cart line if present.
-  const existingLine = await db
-    .prepare(
-      `SELECT id, quantity, version
-       FROM table_cart_items
-       WHERE table_session_id = ?
-         AND menu_item_id = ?
-         AND COALESCE(size_id, '') = COALESCE(?, '')
-         AND modifier_ids_json = ?
-         AND COALESCE(note, '') = COALESCE(?, '')
-       LIMIT 1`
-    )
-    .bind(session.id, menuItem.id, sizeId, modifierIdsJson, normalizedNote)
-    .first<{ id: string; quantity: number; version: number }>()
+  // Batch matching-line lookup and session line count in ONE D1 round-trip.
+  const cartStateResults = await db.batch([
+    db
+      .prepare(
+        `SELECT id, quantity, version
+         FROM table_cart_items
+         WHERE table_session_id = ?
+           AND menu_item_id = ?
+           AND COALESCE(size_id, '') = COALESCE(?, '')
+           AND modifier_ids_json = ?
+           AND COALESCE(note, '') = COALESCE(?, '')
+         LIMIT 1`
+      )
+      .bind(sessionId, menuItem.id, sizeId, modifierIdsJson, normalizedNote),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM table_cart_items WHERE table_session_id = ?")
+      .bind(sessionId),
+  ])
+
+  const existingLine = (cartStateResults[0]?.results?.[0] ?? null) as {
+    id: string
+    quantity: number
+    version: number
+  } | null
 
   if (existingLine) {
     if (existingLine.quantity + quantity > MAX_ITEM_QUANTITY) {
@@ -400,10 +511,7 @@ export async function addD1CartItem(
     return existingLine.id
   }
 
-  const countRow = await db
-    .prepare("SELECT COUNT(*) AS cnt FROM table_cart_items WHERE table_session_id = ?")
-    .bind(session.id)
-    .first<{ cnt: number }>()
+  const countRow = (cartStateResults[1]?.results?.[0] ?? null) as { cnt: number } | null
   if ((countRow?.cnt ?? 0) >= MAX_CART_LINES_PER_SESSION) {
     throw new D1TableSessionError("cart_limit_reached", "cart_limit_reached", 400)
   }
@@ -415,7 +523,16 @@ export async function addD1CartItem(
          (id, table_session_id, menu_item_id, size_id, modifier_ids_json, note, unit_price, quantity, version)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
     )
-    .bind(cartItemId, session.id, menuItem.id, sizeId, modifierIdsJson, normalizedNote, unitPrice, quantity)
+    .bind(
+      cartItemId,
+      sessionId,
+      menuItem.id,
+      sizeId,
+      modifierIdsJson,
+      normalizedNote,
+      unitPrice,
+      quantity
+    )
     .run()
 
   return cartItemId
@@ -432,19 +549,19 @@ export async function updateD1CartItemQuantityDelta(
     throw new D1TableSessionError("invalid_delta", "invalid_delta", 400)
   }
 
-  const table = await resolveTableByToken(db, qrToken)
-
   const item = await db
     .prepare(
       `SELECT ci.id, ci.quantity, ci.version, ts.payment_pending
        FROM table_cart_items ci
        JOIN table_sessions ts ON ts.id = ci.table_session_id
-       WHERE ci.id = ? AND ts.table_id = ? AND ts.status = 'active'`
+       JOIN tables t ON t.id = ts.table_id
+       WHERE ci.id = ? AND t.qr_code_token = ? AND ts.status = 'active'`
     )
-    .bind(cartItemId, table.id)
+    .bind(cartItemId, qrToken.trim())
     .first<{ id: string; quantity: number; version: number; payment_pending: number }>()
 
   if (!item) {
+    await resolveTableByToken(db, qrToken)
     throw new D1TableSessionError("cart_item_not_found", "cart_item_not_found", 404)
   }
   if (item.payment_pending === 1) {
@@ -495,18 +612,19 @@ export async function removeD1CartItem(
   qrToken: string,
   cartItemId: string
 ): Promise<void> {
-  const table = await resolveTableByToken(db, qrToken)
   const item = await db
     .prepare(
       `SELECT ci.id, ts.payment_pending
        FROM table_cart_items ci
        JOIN table_sessions ts ON ts.id = ci.table_session_id
-       WHERE ci.id = ? AND ts.table_id = ? AND ts.status = 'active'`
+       JOIN tables t ON t.id = ts.table_id
+       WHERE ci.id = ? AND t.qr_code_token = ? AND ts.status = 'active'`
     )
-    .bind(cartItemId, table.id)
+    .bind(cartItemId, qrToken.trim())
     .first<{ id: string; payment_pending: number }>()
 
   if (!item) {
+    await resolveTableByToken(db, qrToken)
     throw new D1TableSessionError("cart_item_not_found", "cart_item_not_found", 404)
   }
   if (item.payment_pending === 1) {

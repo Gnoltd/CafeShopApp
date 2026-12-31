@@ -1,10 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server"
 import {
   CF_SESSION_COOKIE_NAME,
-  CloudflareAuthError,
   resolveStaffSession,
   type ResolvedStaffSession,
 } from "@/lib/cloudflare/auth"
+import { toDomainErrorResponse } from "@/lib/cloudflare/d1-error"
 import { requireD1Database, type AppCloudflareEnv } from "@/lib/cloudflare/env"
 import type { StaffRole } from "@/lib/supabase/staff-data"
 
@@ -23,17 +23,7 @@ export function jsonNoStore(body: unknown, init?: ResponseInit): NextResponse {
 }
 
 export function handleAuthRouteError(error: unknown): NextResponse {
-  if (error instanceof CloudflareAuthError) {
-    const headers: Record<string, string> = { "Cache-Control": "no-store" }
-    if (error.retryAfterSeconds !== undefined) {
-      headers["Retry-After"] = String(error.retryAfterSeconds)
-    }
-    return NextResponse.json(
-      { error: error.message, code: error.code },
-      { status: error.status, headers }
-    )
-  }
-  return jsonNoStore({ error: "Internal server error" }, { status: 500 })
+  return toDomainErrorResponse(error)
 }
 
 export async function requireApiSession(

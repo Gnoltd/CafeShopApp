@@ -22,7 +22,11 @@ import {
   type KdsPreparationPort,
   type OrderItemStatus,
 } from "@/lib/supabase/order-kds"
-import type { RealOrderStatus } from "@/lib/supabase/order-mapping"
+import {
+  PREV_ITEM_STATUS,
+  type KdsOrder,
+  type KdsStatus,
+} from "@/lib/kds-ticket-model"
 
 // Derived from the real order_status enum (not hand-typed) so it can never
 // silently drift from it -- was a second, independently-declared status
@@ -30,8 +34,7 @@ import type { RealOrderStatus } from "@/lib/supabase/order-mapping"
 /** Thrown by confirmOrder when the active backend adapter has no confirmOrder yet. */
 export const CONFIRM_ORDER_UNSUPPORTED_ERROR = "confirm_order_unsupported"
 
-export type KdsStatus = Extract<RealOrderStatus, "paid" | "preparing" | "ready">
-export type { KdsOrderRow as KdsOrder }
+export { PREV_ITEM_STATUS, type KdsOrder, type KdsStatus }
 
 // One tap per drink -- lands on "ready" (visually identical to "served":
 // green, checked, struck through; KitchenBoard treats status !== "preparing"
@@ -43,16 +46,6 @@ const NEXT_ITEM_STATUS: Record<OrderItemStatus, OrderItemStatus | null> = {
   preparing: "ready",
   ready: "served",
   served: null,
-}
-
-// Per-ticket "back" arrow (mis-tapped done): order_items.status has no
-// forward-only constraint, and sync_order_status_from_items (migration 0082)
-// recomputes the parent order's rolled-up status on every update in either
-// direction, so a regressed item correctly reopens its parent order too.
-export const PREV_ITEM_STATUS: Record<OrderItemStatus, OrderItemStatus | null> = {
-  preparing: null,
-  ready: "preparing",
-  served: "ready",
 }
 
 /**
@@ -231,10 +224,14 @@ export function KitchenOrdersProvider({
   )
 
   async function load({ isStale }: LoadContext) {
-    const [active, pending] = await Promise.all([
-      activePort.getKitchenOrders(),
-      activePort.getPendingPaymentOrders(),
-    ])
+    const [active, pending] = activePort.getKdsSnapshot
+      ? await activePort
+          .getKdsSnapshot()
+          .then((snap) => [snap.kitchenOrders, snap.pendingPaymentOrders] as const)
+      : await Promise.all([
+          activePort.getKitchenOrders(),
+          activePort.getPendingPaymentOrders(),
+        ])
     if (isStale()) return
     applyOrdersUpdate((current) => mergeInFlightItems(active, current, pendingItemKeysRef.current))
     setPendingPaymentOrders(pending)
