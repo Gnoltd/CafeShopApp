@@ -4,7 +4,7 @@ import {
   resolveStaffSession,
   type ResolvedStaffSession,
 } from "@/lib/cloudflare/auth"
-import { toDomainErrorResponse } from "@/lib/cloudflare/d1-error"
+import { isD1DomainError } from "@/lib/cloudflare/d1-error"
 import { requireD1Database, type AppCloudflareEnv } from "@/lib/cloudflare/env"
 import type { StaffRole } from "@/lib/supabase/staff-data"
 
@@ -20,6 +20,23 @@ export function jsonNoStore(body: unknown, init?: ResponseInit): NextResponse {
   const response = NextResponse.json(body, init)
   response.headers.set("Cache-Control", "no-store")
   return response
+}
+
+export function toDomainErrorResponse(error: unknown): NextResponse {
+  if (isD1DomainError(error)) {
+    const headers: Record<string, string> = { "Cache-Control": "no-store" }
+    if (error.retryAfterSeconds !== undefined) {
+      headers["Retry-After"] = String(error.retryAfterSeconds)
+    }
+    return NextResponse.json(
+      { error: error.message, code: error.code },
+      { status: error.status, headers }
+    )
+  }
+  return NextResponse.json(
+    { error: "Internal server error" },
+    { status: 500, headers: { "Cache-Control": "no-store" } }
+  )
 }
 
 export function handleAuthRouteError(error: unknown): NextResponse {

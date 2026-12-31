@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { createRealSqliteD1 } from "./d1-test-harness"
-import { D1DomainError, toDomainErrorResponse } from "./d1-error"
+import { toDomainErrorResponse } from "./api-auth"
+import { D1DomainError } from "./d1-error"
 import {
   parseMenuItemInput,
   parseMenuItemLinksInput,
