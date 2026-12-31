@@ -25,12 +25,49 @@ function readCookieValue(cookieHeader: string | null, name: string): string | nu
   return null
 }
 
+function isAllowedWebSocketOrigin(request: Request, requestUrl: URL): boolean {
+  const originHeader = request.headers.get("origin")
+  if (!originHeader) return true
+  try {
+    return new URL(originHeader).origin === requestUrl.origin
+  } catch {
+    return false
+  }
+}
+
+function attachApiSecurityHeaders(response: Response): Response {
+  // Never mutate WebSocket 101 upgrade responses.
+  if (response.status === 101) return response
+  const headers = new Headers(response.headers)
+  if (!headers.has("Strict-Transport-Security")) {
+    headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+  }
+  if (!headers.has("X-Content-Type-Options")) {
+    headers.set("X-Content-Type-Options", "nosniff")
+  }
+  if (!headers.has("X-Frame-Options")) {
+    headers.set("X-Frame-Options", "DENY")
+  }
+  if (!headers.has("Referrer-Policy")) {
+    headers.set("Referrer-Policy", "strict-origin-when-cross-origin")
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
 async function handleOpsRealtimeUpgrade(
   request: Request,
   env: AppCloudflareEnv
 ): Promise<Response> {
   if (request.method !== "GET") {
     return new Response("Method Not Allowed", { status: 405 })
+  }
+  const requestUrl = new URL(request.url)
+  if (!isAllowedWebSocketOrigin(request, requestUrl)) {
+    return new Response("Forbidden origin", { status: 403 })
   }
   if (!env.DB || !env.OPS_REALTIME_HUB) {
     return new Response("Realtime hub unavailable", { status: 503 })
@@ -70,7 +107,15 @@ const worker = {
     if (url.pathname === "/api/realtime/ops") {
       return handleOpsRealtimeUpgrade(request, env)
     }
-    return (openNextHandler as ExportedHandler<AppCloudflareEnv>).fetch!(request, env, ctx)
+    const response = await (openNextHandler as ExportedHandler<AppCloudflareEnv>).fetch!(
+      request,
+      env,
+      ctx
+    )
+    if (url.pathname.startsWith("/api/")) {
+      return attachApiSecurityHeaders(response)
+    }
+    return response
   },
 } satisfies ExportedHandler<AppCloudflareEnv>
 

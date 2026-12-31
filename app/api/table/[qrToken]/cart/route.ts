@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server"
-import { jsonNoStore } from "@/lib/cloudflare/api-auth"
+import { getClientIp, jsonNoStore } from "@/lib/cloudflare/api-auth"
 import { requireD1Database } from "@/lib/cloudflare/env"
+import { checkGuestEndpointRateLimit } from "@/lib/cloudflare/rate-limit-d1"
 import { notifyOpsHub } from "@/lib/cloudflare/realtime-notify"
 import {
   D1TableSessionError,
@@ -9,6 +10,30 @@ import {
   updateD1CartItemQuantityDelta,
 } from "@/lib/cloudflare/table-session-d1"
 
+async function enforceCartRateLimit(
+  db: D1Database,
+  pepper: string | undefined,
+  request: NextRequest,
+  qrToken: string
+) {
+  const rateCheck = await checkGuestEndpointRateLimit(
+    db,
+    "cart",
+    getClientIp(request),
+    qrToken,
+    { pepper }
+  )
+  if (!rateCheck.allowed) {
+    const response = jsonNoStore(
+      { error: "Too many cart updates. Please wait a moment.", code: "rate_limited" },
+      { status: 429 }
+    )
+    response.headers.set("Retry-After", String(rateCheck.retryAfterSeconds))
+    return response
+  }
+  return null
+}
+
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ qrToken: string }> }
@@ -16,7 +41,10 @@ export async function POST(
   try {
     const { qrToken } = await context.params
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
-    const { db } = await requireD1Database()
+    const { db, env } = await requireD1Database()
+
+    const blocked = await enforceCartRateLimit(db, env.AUTH_SESSION_PEPPER, request, qrToken)
+    if (blocked) return blocked
 
     const id = await addD1CartItem(db, qrToken, {
       menuItemId: typeof body?.menuItemId === "string" ? body.menuItemId : "",
@@ -45,7 +73,10 @@ export async function PATCH(
   try {
     const { qrToken } = await context.params
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
-    const { db } = await requireD1Database()
+    const { db, env } = await requireD1Database()
+
+    const blocked = await enforceCartRateLimit(db, env.AUTH_SESSION_PEPPER, request, qrToken)
+    if (blocked) return blocked
 
     const cartItemId = typeof body?.cartItemId === "string" ? body.cartItemId : ""
     const delta = typeof body?.delta === "number" ? body.delta : 0
@@ -75,7 +106,11 @@ export async function DELETE(
   try {
     const { qrToken } = await context.params
     const cartItemId = request.nextUrl.searchParams.get("cartItemId") ?? ""
-    const { db } = await requireD1Database()
+    const { db, env } = await requireD1Database()
+
+    const blocked = await enforceCartRateLimit(db, env.AUTH_SESSION_PEPPER, request, qrToken)
+    if (blocked) return blocked
+
     await removeD1CartItem(db, qrToken, cartItemId)
     return jsonNoStore({ ok: true })
   } catch (error) {

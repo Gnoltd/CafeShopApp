@@ -8,6 +8,9 @@ export type AppCloudflareEnv = CloudflareEnv & {
   DATA_BACKEND?: string
   AUTH_SESSION_PEPPER?: string
   AUTH_PASSWORD_PEPPER?: string
+  TURNSTILE_SECRET?: string
+  TURNSTILE_HOSTNAMES?: string
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY?: string
 }
 
 /**

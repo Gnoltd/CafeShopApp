@@ -55,6 +55,10 @@
     "hidePassword": "Hide",
     "loggingIn": "Logging in...",
     "loginError": "Login failed",
+    "turnstileLabel": "Human verification",
+    "turnstileRequired": "Please complete the security check before signing in.",
+    "turnstileExpired": "Verification expired. Please try again.",
+    "turnstileError": "Could not load security check. Please reload the page.",
     "artworkBody": "Join us to track orders in real-time, collect loyalty points, and redeem delicious drinks.",
     "artworkRights": "All rights reserved."
   },

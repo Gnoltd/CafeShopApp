@@ -466,4 +466,84 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     expect(paid[0]!.items).toHaveLength(2)
     expect(paid[0]!.items.map((i) => i.note).sort()).toEqual(["Nhiều sữa", "Ít đá"])
   })
+
+  it("prevents duplicate round orders under concurrent submission, enforces cart line cap, chunks >100 hydrated orders, and blocks unsafe imageUrl", async () => {
+    const catalog = await getD1PublicMenuData(db)
+    const blackCoffee = catalog.items.find((i) => i.nameEn === "Black Coffee")!
+    const tables = await getD1TablesWithQrTokens(db)
+    const table = tables[3]!
+
+    // Unsafe imageUrl schemes are rejected.
+    await expect(
+      createD1MenuItem(db, {
+        categoryIds: [catalog.categories[0]!.id],
+        nameVi: "Bad Img",
+        nameEn: "Bad Img",
+        descriptionVi: "",
+        descriptionEn: "",
+        basePrice: 20000,
+        icon: "coffee",
+        isAvailable: true,
+        isPopular: false,
+        imageUrl: "javascript:alert(1)",
+        hasSizeOptions: false,
+      })
+    ).rejects.toMatchObject({ code: "invalid_image_url", status: 400 })
+
+    // Concurrent placeD1TableRound with two distinct submissionIds produces exactly 1 order.
+    await addD1CartItem(db, table.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    const settled = await Promise.allSettled([
+      placeD1TableRound(db, table.qrToken!, crypto.randomUUID()),
+      placeD1TableRound(db, table.qrToken!, crypto.randomUUID()),
+    ])
+    const fulfilled = settled.filter((r) => r.status === "fulfilled")
+    const rejected = settled.filter((r) => r.status === "rejected")
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+
+    // Max 40 distinct cart lines per session cap.
+    const table5 = tables[4]!
+    for (let i = 0; i < 40; i++) {
+      await addD1CartItem(db, table5.qrToken!, {
+        menuItemId: blackCoffee.id,
+        sizeId: blackCoffee.sizes[0]!.id,
+        modifierIds: [],
+        note: `line-${i}`,
+        quantity: 1,
+      })
+    }
+    await expect(
+      addD1CartItem(db, table5.qrToken!, {
+        menuItemId: blackCoffee.id,
+        sizeId: blackCoffee.sizes[0]!.id,
+        modifierIds: [],
+        note: "line-overflow",
+        quantity: 1,
+      })
+    ).rejects.toMatchObject({ code: "cart_limit_reached", status: 400 })
+
+    // Revenue date range > 93 days is rejected.
+    await expect(
+      getD1PaidOrders(db, "2026-01-01T00:00:00.000Z", "2026-12-31T00:00:00.000Z")
+    ).rejects.toMatchObject({ code: "range_too_large", status: 400 })
+
+    // Hydrating >100 orders (105 orders) succeeds cleanly via D1 IN-clause chunking.
+    const table6 = tables[5]!
+    for (let i = 0; i < 105; i++) {
+      await addD1CartItem(db, table6.qrToken!, {
+        menuItemId: blackCoffee.id,
+        sizeId: blackCoffee.sizes[0]!.id,
+        modifierIds: [],
+        quantity: 1,
+      })
+      await placeD1TableRound(db, table6.qrToken!, crypto.randomUUID())
+    }
+    const allKds = await getD1KitchenOrders(db)
+    expect(allKds.length).toBeGreaterThanOrEqual(105)
+  })
 })

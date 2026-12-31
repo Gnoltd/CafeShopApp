@@ -55,6 +55,10 @@
     "hidePassword": "Ẩn",
     "loggingIn": "Đang đăng nhập...",
     "loginError": "Đăng nhập thất bại",
+    "turnstileLabel": "Xác thực không phải người máy",
+    "turnstileRequired": "Vui lòng hoàn tất xác thực bảo mật trước khi đăng nhập.",
+    "turnstileExpired": "Phiên xác thực đã hết hạn, vui lòng thử lại.",
+    "turnstileError": "Không thể tải xác thực bảo mật. Vui lòng tải lại trang.",
     "artworkBody": "Cùng chúng tôi theo dõi đơn hàng theo thời gian thực, tích điểm thành viên và đổi những thức uống thơm ngon.",
     "artworkRights": "Đã đăng ký bản quyền."
   },

@@ -11,3 +11,9 @@ DATA_BACKEND=supabase
 # Phase 2: Cloudflare-native Staff Auth secrets (generate with `openssl rand -hex 32`)
 # AUTH_SESSION_PEPPER=replace-with-64-char-random-hex
 # AUTH_PASSWORD_PEPPER=replace-with-64-char-random-hex
+
+# Phase 3: Cloudflare Turnstile bot protection on /login (never commit real secret!)
+# Local testing dummy keys from Cloudflare docs:
+# NEXT_PUBLIC_TURNSTILE_SITE_KEY=1x00000000000000000000AA
+# TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+# TURNSTILE_HOSTNAMES=localhost,127.0.0.1

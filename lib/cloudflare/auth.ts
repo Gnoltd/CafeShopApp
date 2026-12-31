@@ -11,6 +11,8 @@ const SALT_BYTES = 16
 const TOKEN_BYTES = 32
 
 const RATE_LIMIT_MAX_ATTEMPTS = 5
+const RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS = 10
+const RATE_LIMIT_IP_MAX_ATTEMPTS = 20
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000
 const RATE_LIMIT_LOCKOUT_MS = 15 * 60 * 1000
 
@@ -223,7 +225,12 @@ async function assertNotRateLimited(db: D1Database, rateKey: string, nowMs: numb
   }
 }
 
-async function recordLoginFailure(db: D1Database, rateKey: string, nowMs: number): Promise<void> {
+async function recordLoginFailure(
+  db: D1Database,
+  rateKey: string,
+  nowMs: number,
+  maxAttempts = RATE_LIMIT_MAX_ATTEMPTS
+): Promise<void> {
   const nowIso = new Date(nowMs).toISOString()
   const existing = await db
     .prepare("SELECT rate_key, attempts, window_started_at, locked_until FROM auth_rate_limits WHERE rate_key = ?")
@@ -236,7 +243,7 @@ async function recordLoginFailure(db: D1Database, rateKey: string, nowMs: number
   const nextAttempts = inWindow ? existing.attempts + 1 : 1
   const nextWindowStart = inWindow ? existing.window_started_at : nowIso
   const lockedUntil =
-    nextAttempts >= RATE_LIMIT_MAX_ATTEMPTS
+    nextAttempts >= maxAttempts
       ? new Date(nowMs + RATE_LIMIT_LOCKOUT_MS).toISOString()
       : null
 
@@ -290,8 +297,26 @@ export async function authenticateStaff(
   const passwordPepper = options.passwordPepper ?? ""
   const ipHash = options.ipAddress ? await sha256Hex(`${sessionPepper}:ip:${options.ipAddress}`) : "unknown"
   const rateKey = `login:${ipHash}:${email}`
+  const accountRateKey = `login_acct:${email}`
+  const ipRateKey = ipHash !== "unknown" ? `login_ip:${ipHash}` : null
 
+  // Three-tier login throttling (checked before PBKDF2):
+  // 1) (IP, email) pair (5/15m) — targeted guessing
+  // 2) account-global (10/15m)  — distributed brute-force across rotating IPs
+  // 3) IP-global (20/15m)       — password spraying across multiple accounts
   await assertNotRateLimited(db, rateKey, nowMs)
+  await assertNotRateLimited(db, accountRateKey, nowMs)
+  if (ipRateKey) {
+    await assertNotRateLimited(db, ipRateKey, nowMs)
+  }
+
+  async function recordAllLoginFailures(): Promise<void> {
+    await recordLoginFailure(db, rateKey, nowMs, RATE_LIMIT_MAX_ATTEMPTS)
+    await recordLoginFailure(db, accountRateKey, nowMs, RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS)
+    if (ipRateKey) {
+      await recordLoginFailure(db, ipRateKey, nowMs, RATE_LIMIT_IP_MAX_ATTEMPTS)
+    }
+  }
 
   const row = await db
     .prepare(
@@ -307,7 +332,7 @@ export async function authenticateStaff(
   if (!row) {
     // Perform a dummy PBKDF2 run to reduce email-enumeration timing signals.
     await hashPassword(password, passwordPepper, PBKDF2_ITERATIONS)
-    await recordLoginFailure(db, rateKey, nowMs)
+    await recordAllLoginFailures()
     throw new CloudflareAuthError("invalid_credentials", "Invalid email or password.", 401)
   }
 
@@ -322,7 +347,7 @@ export async function authenticateStaff(
   )
 
   if (!valid) {
-    await recordLoginFailure(db, rateKey, nowMs)
+    await recordAllLoginFailures()
     throw new CloudflareAuthError("invalid_credentials", "Invalid email or password.", 401)
   }
 
@@ -331,6 +356,7 @@ export async function authenticateStaff(
   }
 
   await clearLoginFailures(db, rateKey)
+  await clearLoginFailures(db, accountRateKey)
 
   const rawToken = generateOpaqueSessionToken()
   const tokenHash = await hashSessionToken(rawToken, sessionPepper)

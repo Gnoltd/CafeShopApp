@@ -9,6 +9,9 @@ import type {
   TableSessionRoundItem,
 } from "@/lib/supabase/table-session-data"
 
+const MAX_CART_LINES_PER_SESSION = 40
+const MAX_ITEM_QUANTITY = 99
+
 export class D1TableSessionError extends Error {
   readonly code: string
   readonly status: number
@@ -380,6 +383,9 @@ export async function addD1CartItem(
     .first<{ id: string; quantity: number; version: number }>()
 
   if (existingLine) {
+    if (existingLine.quantity + quantity > MAX_ITEM_QUANTITY) {
+      throw new D1TableSessionError("invalid_quantity", "invalid_quantity", 400)
+    }
     await db
       .prepare(
         `UPDATE table_cart_items
@@ -392,6 +398,14 @@ export async function addD1CartItem(
       .bind(quantity, unitPrice, existingLine.id)
       .run()
     return existingLine.id
+  }
+
+  const countRow = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM table_cart_items WHERE table_session_id = ?")
+    .bind(session.id)
+    .first<{ cnt: number }>()
+  if ((countRow?.cnt ?? 0) >= MAX_CART_LINES_PER_SESSION) {
+    throw new D1TableSessionError("cart_limit_reached", "cart_limit_reached", 400)
   }
 
   const cartItemId = crypto.randomUUID()
@@ -442,6 +456,10 @@ export async function updateD1CartItemQuantityDelta(
 
   const nextQuantity = item.quantity + delta
   const nextVersion = item.version + 1
+
+  if (nextQuantity > MAX_ITEM_QUANTITY) {
+    throw new D1TableSessionError("invalid_quantity", "invalid_quantity", 400)
+  }
 
   if (nextQuantity <= 0) {
     const res = await db
@@ -527,12 +545,14 @@ export async function placeD1TableRound(
     }
   }
 
+  // Atomically claim and clear the draft cart in one SQLite statement so two
+  // concurrent devices clicking "Place Order" with distinct submissionIds
+  // cannot both materialize duplicate orders from the same cart items.
   const cartRes = await db
     .prepare(
-      `SELECT id, menu_item_id, size_id, modifier_ids_json, note, unit_price, quantity
-       FROM table_cart_items
+      `DELETE FROM table_cart_items
        WHERE table_session_id = ?
-       ORDER BY updated_at ASC`
+       RETURNING id, menu_item_id, size_id, modifier_ids_json, note, unit_price, quantity, version, updated_at`
     )
     .bind(session.id)
     .all<{
@@ -543,95 +563,133 @@ export async function placeD1TableRound(
       note: string | null
       unit_price: number
       quantity: number
+      version: number
+      updated_at: string
     }>()
 
-  const cartRows = cartRes.results ?? []
+  const cartRows = (cartRes.results ?? []).sort((a, b) =>
+    a.updated_at.localeCompare(b.updated_at)
+  )
   if (cartRows.length === 0) {
     throw new D1TableSessionError("empty_cart", "empty_cart", 400)
   }
 
-  // Lookup modifier prices for accurate order_item_modifiers snapshots.
-  const allModIds = Array.from(
-    new Set(cartRows.flatMap((row) => parseModifierIdsJson(row.modifier_ids_json)))
-  )
-  const modPriceMap = new Map<string, number>()
-  if (allModIds.length > 0) {
-    const placeholders = allModIds.map(() => "?").join(", ")
-    const mods = await db
-      .prepare(`SELECT id, price_delta FROM modifiers WHERE id IN (${placeholders})`)
-      .bind(...allModIds)
-      .all<{ id: string; price_delta: number }>()
-    for (const m of mods.results ?? []) {
-      modPriceMap.set(m.id, m.price_delta)
+  async function restoreClaimedCartRows(): Promise<void> {
+    try {
+      await db.batch(
+        cartRows.map((row) =>
+          db
+            .prepare(
+              `INSERT OR IGNORE INTO table_cart_items
+                 (id, table_session_id, menu_item_id, size_id, modifier_ids_json, note, unit_price, quantity, version, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              row.id,
+              session!.id,
+              row.menu_item_id,
+              row.size_id,
+              row.modifier_ids_json,
+              row.note,
+              row.unit_price,
+              row.quantity,
+              row.version,
+              row.updated_at
+            )
+        )
+      )
+    } catch {
+      // Best-effort rollback if order persistence fails.
     }
   }
 
-  let subtotal = 0
-  for (const row of cartRows) {
-    subtotal += row.unit_price * row.quantity
-  }
-  const total = subtotal
-  const orderId = crypto.randomUUID()
+  try {
+    // Lookup modifier prices for accurate order_item_modifiers snapshots.
+    const allModIds = Array.from(
+      new Set(cartRows.flatMap((row) => parseModifierIdsJson(row.modifier_ids_json)))
+    )
+    const modPriceMap = new Map<string, number>()
+    if (allModIds.length > 0) {
+      const CHUNK_SIZE = 80
+      for (let i = 0; i < allModIds.length; i += CHUNK_SIZE) {
+        const chunk = allModIds.slice(i, i + CHUNK_SIZE)
+        const placeholders = chunk.map(() => "?").join(", ")
+        const mods = await db
+          .prepare(`SELECT id, price_delta FROM modifiers WHERE id IN (${placeholders})`)
+          .bind(...chunk)
+          .all<{ id: string; price_delta: number }>()
+        for (const m of mods.results ?? []) {
+          modPriceMap.set(m.id, m.price_delta)
+        }
+      }
+    }
 
-  const statements: D1PreparedStatement[] = [
-    db
-      .prepare(
-        `INSERT INTO orders
-           (id, order_type, table_id, table_session_id, status, payment_method, payment_status,
-            subtotal, discount_amount, tax_amount, total, submission_id)
-         VALUES (?, 'dine_in', ?, ?, 'paid', NULL, 'pending', ?, 0, 0, ?, ?)`
-      )
-      .bind(orderId, table.id, session.id, subtotal, total, submissionId ?? null),
-  ]
+    let subtotal = 0
+    for (const row of cartRows) {
+      subtotal += row.unit_price * row.quantity
+    }
+    const total = subtotal
+    const orderId = crypto.randomUUID()
 
-  for (const row of cartRows) {
-    const orderItemId = crypto.randomUUID()
-    const lineSubtotal = row.unit_price * row.quantity
-    statements.push(
+    const statements: D1PreparedStatement[] = [
       db
         .prepare(
-          `INSERT INTO order_items
-             (id, order_id, menu_item_id, size_id, quantity, unit_price, subtotal, note, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'preparing')`
+          `INSERT INTO orders
+             (id, order_type, table_id, table_session_id, status, payment_method, payment_status,
+              subtotal, discount_amount, tax_amount, total, submission_id)
+           VALUES (?, 'dine_in', ?, ?, 'paid', NULL, 'pending', ?, 0, 0, ?, ?)`
         )
-        .bind(
-          orderItemId,
-          orderId,
-          row.menu_item_id,
-          row.size_id,
-          row.quantity,
-          row.unit_price,
-          lineSubtotal,
-          row.note
-        )
-    )
-    for (const modId of parseModifierIdsJson(row.modifier_ids_json)) {
+        .bind(orderId, table.id, session.id, subtotal, total, submissionId ?? null),
+    ]
+
+    for (const row of cartRows) {
+      const orderItemId = crypto.randomUUID()
+      const lineSubtotal = row.unit_price * row.quantity
       statements.push(
         db
           .prepare(
-            "INSERT INTO order_item_modifiers (order_item_id, modifier_id, price_delta) VALUES (?, ?, ?)"
+            `INSERT INTO order_items
+               (id, order_id, menu_item_id, size_id, quantity, unit_price, subtotal, note, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'preparing')`
           )
-          .bind(orderItemId, modId, modPriceMap.get(modId) ?? 0)
+          .bind(
+            orderItemId,
+            orderId,
+            row.menu_item_id,
+            row.size_id,
+            row.quantity,
+            row.unit_price,
+            lineSubtotal,
+            row.note
+          )
+      )
+      for (const modId of parseModifierIdsJson(row.modifier_ids_json)) {
+        statements.push(
+          db
+            .prepare(
+              "INSERT INTO order_item_modifiers (order_item_id, modifier_id, price_delta) VALUES (?, ?, ?)"
+            )
+            .bind(orderItemId, modId, modPriceMap.get(modId) ?? 0)
+        )
+      }
+    }
+
+    if (submissionId) {
+      statements.push(
+        db
+          .prepare(
+            "INSERT INTO table_round_submissions (submission_id, table_session_id, order_id, total) VALUES (?, ?, ?, ?)"
+          )
+          .bind(submissionId, session.id, orderId, total)
       )
     }
+
+    await db.batch(statements)
+    return { orderId, total }
+  } catch (err) {
+    await restoreClaimedCartRows()
+    throw err
   }
-
-  if (submissionId) {
-    statements.push(
-      db
-        .prepare(
-          "INSERT INTO table_round_submissions (submission_id, table_session_id, order_id, total) VALUES (?, ?, ?, ?)"
-        )
-        .bind(submissionId, session.id, orderId, total)
-    )
-  }
-
-  statements.push(
-    db.prepare("DELETE FROM table_cart_items WHERE table_session_id = ?").bind(session.id)
-  )
-
-  await db.batch(statements)
-  return { orderId, total }
 }
 
 export async function abandonD1TableSession(db: D1Database, qrToken: string): Promise<boolean> {

@@ -270,6 +270,27 @@ export async function deleteD1Category(db: D1Database, id: string): Promise<void
   await db.prepare("DELETE FROM categories WHERE id = ?").bind(id).run()
 }
 
+function normalizeSafeImageUrl(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith("/images/") || trimmed.startsWith("/api/media/")) {
+    if (trimmed.includes("..")) {
+      throw new D1MenuError("invalid_image_url", "Invalid menu image URL.", 400)
+    }
+    return trimmed
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === "https:") {
+      return trimmed
+    }
+  } catch {
+    // Reject malformed URLs below.
+  }
+  throw new D1MenuError("invalid_image_url", "Menu image URL must be a relative media path or HTTPS URL.", 400)
+}
+
 function validateMenuItemInput(input: MenuItemInput) {
   const nameVi = input.nameVi.trim()
   const nameEn = input.nameEn.trim()
@@ -285,7 +306,7 @@ function validateMenuItemInput(input: MenuItemInput) {
     icon: input.icon,
     isAvailable: input.isAvailable ? 1 : 0,
     isPopular: input.isPopular ? 1 : 0,
-    imageUrl: input.imageUrl ?? null,
+    imageUrl: normalizeSafeImageUrl(input.imageUrl),
     hasSizeOptions: input.hasSizeOptions ? 1 : 0,
   }
 }

@@ -14,7 +14,9 @@
   },
   "vars": {
     "DATA_BACKEND": "cloudflare-d1",
-    "NEXT_PUBLIC_DATA_BACKEND": "cloudflare-d1"
+    "NEXT_PUBLIC_DATA_BACKEND": "cloudflare-d1",
+    "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAHLgYocN7aLRQIHP",
+    "TURNSTILE_HOSTNAMES": "app.phadincafe.workers.dev"
   },
   "services": [
     {
@@ -63,7 +65,9 @@
       "workers_dev": true,
       "vars": {
         "DATA_BACKEND": "cloudflare-d1",
-        "NEXT_PUBLIC_DATA_BACKEND": "cloudflare-d1"
+        "NEXT_PUBLIC_DATA_BACKEND": "cloudflare-d1",
+        "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAHLgYocN7aLRQIHP",
+        "TURNSTILE_HOSTNAMES": "staging.phadincafe.workers.dev"
       },
       "services": [
         {

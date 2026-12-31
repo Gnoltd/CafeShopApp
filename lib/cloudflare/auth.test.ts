@@ -364,4 +364,58 @@ describe("Cloudflare D1 Auth (Web Crypto PBKDF2 + Sessions)", () => {
     })
     expect(result.session.role).toBe("staff")
   })
+
+  it("blocks distributed brute-force across rotating IPs targeting one account (10 failures)", async () => {
+    const { db } = createMockD1()
+    const admin = await createD1StaffMember(db, {
+      fullName: "Admin",
+      email: "admin-target@phadincafe.vn",
+      role: "admin",
+    })
+    const baseMs = Date.UTC(2026, 11, 30, 13, 0, 0)
+
+    for (let i = 0; i < 10; i++) {
+      await expect(
+        authenticateStaff(db, "admin-target@phadincafe.vn", "wrong", {
+          ipAddress: `203.0.113.${i + 1}`,
+          nowMs: baseMs + i * 1000,
+        })
+      ).rejects.toMatchObject({ code: "invalid_credentials", status: 401 })
+    }
+
+    // 11th attempt from a brand-new IP is blocked by account-global lockout (429).
+    await expect(
+      authenticateStaff(db, "admin-target@phadincafe.vn", admin.temporaryPassword, {
+        ipAddress: "198.51.100.99",
+        nowMs: baseMs + 15_000,
+      })
+    ).rejects.toMatchObject({ code: "rate_limited", status: 429 })
+  })
+
+  it("blocks password spraying across 20 distinct emails from a single IP", async () => {
+    const { db } = createMockD1()
+    const staff = await createD1StaffMember(db, {
+      fullName: "Victim",
+      email: "victim@phadincafe.vn",
+      role: "staff",
+    })
+    const baseMs = Date.UTC(2026, 11, 30, 14, 0, 0)
+
+    for (let i = 0; i < 20; i++) {
+      await expect(
+        authenticateStaff(db, `spray-${i}@phadincafe.vn`, "Password123!", {
+          ipAddress: "192.0.2.77",
+          nowMs: baseMs + i * 100,
+        })
+      ).rejects.toMatchObject({ code: "invalid_credentials", status: 401 })
+    }
+
+    // 21st attempt from the same IP is blocked before credential verification.
+    await expect(
+      authenticateStaff(db, "victim@phadincafe.vn", staff.temporaryPassword, {
+        ipAddress: "192.0.2.77",
+        nowMs: baseMs + 5000,
+      })
+    ).rejects.toMatchObject({ code: "rate_limited", status: 429 })
+  })
 })

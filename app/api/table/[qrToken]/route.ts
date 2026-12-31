@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server"
-import { jsonNoStore } from "@/lib/cloudflare/api-auth"
+import { getClientIp, jsonNoStore } from "@/lib/cloudflare/api-auth"
 import { requireD1Database } from "@/lib/cloudflare/env"
+import { checkGuestEndpointRateLimit } from "@/lib/cloudflare/rate-limit-d1"
 import {
   D1TableSessionError,
   getD1TableByQrToken,
@@ -33,19 +34,33 @@ export async function POST(
 ) {
   try {
     const { qrToken } = await context.params
-    const body = (await request.json().catch(() => null)) as { tableId?: unknown } | null
-    const { db } = await requireD1Database()
+    const { db, env } = await requireD1Database()
 
-    let targetId = typeof body?.tableId === "string" ? body.tableId : ""
-    if (!targetId) {
-      const resolved = await getD1TableByQrToken(db, qrToken)
-      if (!resolved) {
-        return jsonNoStore({ error: "table_not_found", code: "table_not_found" }, { status: 404 })
-      }
-      targetId = resolved.id
+    const rateCheck = await checkGuestEndpointRateLimit(
+      db,
+      "scan",
+      getClientIp(request),
+      qrToken,
+      { pepper: env.AUTH_SESSION_PEPPER }
+    )
+    if (!rateCheck.allowed) {
+      const response = jsonNoStore(
+        { error: "Too many requests. Please wait a moment.", code: "rate_limited" },
+        { status: 429 }
+      )
+      response.headers.set("Retry-After", String(rateCheck.retryAfterSeconds))
+      return response
     }
 
-    const table = await incrementD1TableScanCount(db, targetId)
+    // Security-critical: always authorize the target table via the unguessable
+    // QR token in the URL path — never trust a client-supplied `body.tableId`
+    // override (prevents IDOR scan-count tampering & table-status probing).
+    const resolved = await getD1TableByQrToken(db, qrToken)
+    if (!resolved) {
+      return jsonNoStore({ error: "table_not_found", code: "table_not_found" }, { status: 404 })
+    }
+
+    const table = await incrementD1TableScanCount(db, resolved.id)
     return jsonNoStore({ table })
   } catch (error) {
     if (error instanceof D1TableSessionError) {

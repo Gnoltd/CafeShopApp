@@ -27,13 +27,18 @@ export async function fetchCurrentStaffUser(): Promise<{
 
 export async function loginWithCloudflareAuth(
   email: string,
-  password: string
+  password: string,
+  turnstileToken?: string
 ): Promise<{ user: { id: string; email: string; fullName: string; role: string } }> {
   const response = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({
+      email,
+      password,
+      ...(turnstileToken ? { turnstileToken, "cf-turnstile-response": turnstileToken } : {}),
+    }),
   })
   if (!response.ok) throw await parseError(response)
   return (await response.json()) as {

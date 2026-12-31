@@ -1,16 +1,50 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
-import { useTranslations } from "next-intl"
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
+import Script from "next/script"
+import { useLocale, useTranslations } from "next-intl"
 import { Coffee, Mail, Eye, EyeOff } from "lucide-react"
 import { useRouter } from "@/i18n/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { readInitialTheme } from "@/hooks/useTheme"
 import { createClient } from "@/lib/supabase/client"
 import { getCurrentRole } from "@/lib/get-current-role"
 import { ROLE_HOME } from "@/lib/roles"
 import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { loginWithCloudflareAuth } from "@/lib/api/staff-adapter"
+
+type TurnstileWidgetId = string
+
+type TurnstileApi = {
+  render: (
+    container: HTMLElement,
+    options: {
+      sitekey: string
+      action: string
+      theme?: "light" | "dark" | "auto"
+      size?: "normal" | "compact" | "flexible"
+      appearance?: "always" | "execute" | "interaction-only"
+      language?: string
+      callback: (token: string) => void
+      "expired-callback"?: () => void
+      "error-callback"?: () => void
+    }
+  ) => TurnstileWidgetId
+  reset: (widgetId: TurnstileWidgetId) => void
+  remove?: (widgetId: TurnstileWidgetId) => void
+}
+
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi
+  }
+}
+
+export type LoginFormProps = {
+  nonce?: string
+  turnstileSiteKey?: string
+}
 
 function AuthLayoutWrapper({ children }: { children: React.ReactNode }) {
   const tBrand = useTranslations("Brand")
@@ -46,49 +80,133 @@ function AuthLayoutWrapper({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function LoginForm() {
+export function LoginForm({ nonce, turnstileSiteKey }: LoginFormProps = {}) {
   const t = useTranslations("Auth")
+  const locale = useLocale()
   const router = useRouter()
+  const effectiveSiteKey = (
+    turnstileSiteKey ??
+    process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ??
+    ""
+  ).trim()
+  const isTurnstileEnabled = effectiveSiteKey.length > 0
+
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [turnstileToken, setTurnstileToken] = useState("")
+  const [turnstileNotice, setTurnstileNotice] = useState<string | null>(null)
+
+  const turnstileContainerRef = useRef<HTMLDivElement>(null)
+  const loginWidgetIdRef = useRef<TurnstileWidgetId | null>(null)
+
+  const renderTurnstile = useCallback(() => {
+    if (
+      !isTurnstileEnabled ||
+      !turnstileContainerRef.current ||
+      loginWidgetIdRef.current !== null ||
+      !window.turnstile
+    ) {
+      return
+    }
+    loginWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
+      sitekey: effectiveSiteKey,
+      action: "login",
+      theme: readInitialTheme(),
+      size: "flexible",
+      appearance: "interaction-only",
+      language: locale,
+      callback: (token: string) => {
+        setTurnstileToken(token)
+        setTurnstileNotice(null)
+      },
+      "expired-callback": () => {
+        setTurnstileToken("")
+        setTurnstileNotice(t("turnstileExpired"))
+      },
+      "error-callback": () => {
+        setTurnstileToken("")
+        setTurnstileNotice(t("turnstileError"))
+      },
+    })
+  }, [effectiveSiteKey, isTurnstileEnabled, locale, t])
+
+  useEffect(() => {
+    renderTurnstile()
+    return () => {
+      if (loginWidgetIdRef.current !== null) {
+        window.turnstile?.remove?.(loginWidgetIdRef.current)
+        loginWidgetIdRef.current = null
+      }
+    }
+  }, [renderTurnstile])
+
+  function resetTurnstileWidget() {
+    if (loginWidgetIdRef.current !== null) {
+      window.turnstile?.reset(loginWidgetIdRef.current)
+    }
+    setTurnstileToken("")
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
+
+    if (isTurnstileEnabled && !turnstileToken) {
+      setError(t("turnstileRequired"))
+      return
+    }
+
     setLoading(true)
 
-    if (isCloudflareD1Backend()) {
-      try {
-        const { user } = await loginWithCloudflareAuth(email, password)
+    try {
+      if (isCloudflareD1Backend()) {
+        const { user } = await loginWithCloudflareAuth(
+          email,
+          password,
+          isTurnstileEnabled ? turnstileToken : undefined
+        )
         router.push(ROLE_HOME[user.role ?? "customer"] ?? "/menu")
-      } catch (err) {
-        setLoading(false)
-        setError(err instanceof Error ? err.message : t("loginError"))
+        return
       }
-      return
-    }
 
-    const supabase = createClient()
-    const { data, error: signInError } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    })
+      const supabase = createClient()
+      const { data, error: signInError } = await supabase.auth.signInWithPassword(
+        isTurnstileEnabled
+          ? { email, password, options: { captchaToken: turnstileToken } }
+          : { email, password }
+      )
 
-    if (signInError) {
+      if (signInError) {
+        setLoading(false)
+        setError(signInError.message)
+        return
+      }
+
+      const role = data.user ? await getCurrentRole(supabase) : null
+      router.push(ROLE_HOME[role ?? "customer"] ?? "/menu")
+    } catch (err) {
       setLoading(false)
-      setError(signInError.message)
-      return
+      setError(err instanceof Error ? err.message : t("loginError"))
+    } finally {
+      if (isTurnstileEnabled) {
+        resetTurnstileWidget()
+      }
     }
-
-    const role = data.user ? await getCurrentRole(supabase) : null
-    router.push(ROLE_HOME[role ?? "customer"] ?? "/menu")
   }
 
   return (
     <AuthLayoutWrapper>
+      {isTurnstileEnabled && (
+        <Script
+          src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+          strategy="afterInteractive"
+          nonce={nonce}
+          onReady={renderTurnstile}
+        />
+      )}
       <div>
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/15">
@@ -146,6 +264,22 @@ export function LoginForm() {
             </div>
           </div>
 
+          {isTurnstileEnabled && (
+            <div className="empty:hidden space-y-1.5">
+              <div
+                ref={turnstileContainerRef}
+                data-testid="turnstile-widget"
+                aria-label={t("turnstileLabel")}
+                className="w-full overflow-hidden rounded-xl"
+              />
+              {turnstileNotice && (
+                <p role="status" className="text-center text-xs text-warn">
+                  {turnstileNotice}
+                </p>
+              )}
+            </div>
+          )}
+
           {error && (
             <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
               {t("loginError")}: {error}
@@ -154,7 +288,7 @@ export function LoginForm() {
 
           <Button
             type="submit"
-            disabled={loading}
+            disabled={loading || (isTurnstileEnabled && !turnstileToken)}
             className="h-12 w-full rounded-xl text-base font-bold"
           >
             {loading ? t("loggingIn") : t("login")}

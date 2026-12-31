@@ -26,6 +26,17 @@ export class D1KdsError extends Error {
 
 const VALID_ITEM_STATUSES: ReadonlySet<string> = new Set(["preparing", "ready", "served"])
 const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set(["cash", "qr", "stripe", "vnpay"])
+// Cloudflare D1 caps bound SQL parameters at 100 per statement; chunk IN (...) lists safely below it.
+const D1_IN_CLAUSE_CHUNK_SIZE = 80
+const MAX_REVENUE_RANGE_MS = 93 * 24 * 60 * 60 * 1000
+
+function chunkArray<T>(items: readonly T[], size = D1_IN_CLAUSE_CHUNK_SIZE): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size))
+  }
+  return chunks
+}
 
 type D1OrderQueryRow = {
   id: string
@@ -62,40 +73,46 @@ async function hydrateOrders(db: D1Database, orderRows: D1OrderQueryRow[]): Prom
   if (orderRows.length === 0) return []
 
   const orderIds = orderRows.map((o) => o.id)
-  const placeholders = orderIds.map(() => "?").join(", ")
+  const itemRows: D1OrderItemQueryRow[] = []
+  for (const idChunk of chunkArray(orderIds)) {
+    const placeholders = idChunk.map(() => "?").join(", ")
+    const itemsRes = await db
+      .prepare(
+        `SELECT oi.id, oi.order_id, mi.name_vi, mi.name_en, oi.quantity, oi.unit_price,
+                oi.note, oi.status, s.name AS size_name
+         FROM order_items oi
+         JOIN menu_items mi ON mi.id = oi.menu_item_id
+         LEFT JOIN menu_item_sizes s ON s.id = oi.size_id
+         WHERE oi.order_id IN (${placeholders})`
+      )
+      .bind(...idChunk)
+      .all<D1OrderItemQueryRow>()
+    if (itemsRes.results?.length) {
+      itemRows.push(...itemsRes.results)
+    }
+  }
 
-  const itemsRes = await db
-    .prepare(
-      `SELECT oi.id, oi.order_id, mi.name_vi, mi.name_en, oi.quantity, oi.unit_price,
-              oi.note, oi.status, s.name AS size_name
-       FROM order_items oi
-       JOIN menu_items mi ON mi.id = oi.menu_item_id
-       LEFT JOIN menu_item_sizes s ON s.id = oi.size_id
-       WHERE oi.order_id IN (${placeholders})`
-    )
-    .bind(...orderIds)
-    .all<D1OrderItemQueryRow>()
-
-  const itemRows = itemsRes.results ?? []
   const modifiersByItem = new Map<string, { nameVi: string; nameEn: string }[]>()
 
   if (itemRows.length > 0) {
     const itemIds = itemRows.map((i) => i.id)
-    const itemPlaceholders = itemIds.map(() => "?").join(", ")
-    const modsRes = await db
-      .prepare(
-        `SELECT oim.order_item_id, m.name_vi, m.name_en
-         FROM order_item_modifiers oim
-         JOIN modifiers m ON m.id = oim.modifier_id
-         WHERE oim.order_item_id IN (${itemPlaceholders})`
-      )
-      .bind(...itemIds)
-      .all<D1OrderItemModifierRow>()
+    for (const itemChunk of chunkArray(itemIds)) {
+      const itemPlaceholders = itemChunk.map(() => "?").join(", ")
+      const modsRes = await db
+        .prepare(
+          `SELECT oim.order_item_id, m.name_vi, m.name_en
+           FROM order_item_modifiers oim
+           JOIN modifiers m ON m.id = oim.modifier_id
+           WHERE oim.order_item_id IN (${itemPlaceholders})`
+        )
+        .bind(...itemChunk)
+        .all<D1OrderItemModifierRow>()
 
-    for (const mod of modsRes.results ?? []) {
-      const list = modifiersByItem.get(mod.order_item_id) ?? []
-      list.push({ nameVi: mod.name_vi, nameEn: mod.name_en })
-      modifiersByItem.set(mod.order_item_id, list)
+      for (const mod of modsRes.results ?? []) {
+        const list = modifiersByItem.get(mod.order_item_id) ?? []
+        list.push({ nameVi: mod.name_vi, nameEn: mod.name_en })
+        modifiersByItem.set(mod.order_item_id, list)
+      }
     }
   }
 
@@ -195,6 +212,9 @@ export async function getD1PaidOrders(
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs) {
     throw new D1KdsError("invalid_range", "Valid from and to ISO timestamps are required.", 400)
   }
+  if (toMs - fromMs > MAX_REVENUE_RANGE_MS) {
+    throw new D1KdsError("range_too_large", "Date range cannot exceed 93 days.", 400)
+  }
 
   const res = await db
     .prepare(
@@ -227,11 +247,13 @@ export async function advanceD1OrderItemStatus(
 export async function markD1OrderItemsServed(db: D1Database, orderIds: string[]): Promise<void> {
   const cleanIds = Array.from(new Set(orderIds.filter((id) => id.trim().length > 0)))
   if (cleanIds.length === 0) return
-  const placeholders = cleanIds.map(() => "?").join(", ")
-  await db
-    .prepare(`UPDATE order_items SET status = 'served' WHERE order_id IN (${placeholders}) AND status <> 'served'`)
-    .bind(...cleanIds)
-    .run()
+  for (const idChunk of chunkArray(cleanIds)) {
+    const placeholders = idChunk.map(() => "?").join(", ")
+    await db
+      .prepare(`UPDATE order_items SET status = 'served' WHERE order_id IN (${placeholders}) AND status <> 'served'`)
+      .bind(...idChunk)
+      .run()
+  }
 }
 
 export async function confirmD1TablePayment(

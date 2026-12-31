@@ -49,6 +49,7 @@ function buildCsp(nonce: string): string {
     .join(" ")
   const connectSources = [
     `'self'`,
+    "https://challenges.cloudflare.com",
     ...(useCloudflare ? [] : [SUPABASE_ORIGIN, SUPABASE_WS_ORIGIN]),
   ]
     .filter(Boolean)
@@ -65,6 +66,7 @@ function buildCsp(nonce: string): string {
     `img-src ${imgSources}`,
     `font-src 'self'`,
     `connect-src ${connectSources}`,
+    `frame-src 'self' https://challenges.cloudflare.com`,
     `media-src 'self' blob:`,
     `object-src 'none'`,
     `base-uri 'self'`,
