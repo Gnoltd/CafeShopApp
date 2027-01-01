@@ -5,10 +5,19 @@ import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
 
 export const POST = withStaffRoute<{ id: string }>(
   ["staff", "manager", "admin"],
-  async ({ request, db, params }) => {
-    const body = (await request.json().catch(() => null)) as { method?: unknown } | null
+  async ({ request, db, params, session }) => {
+    const body = (await request.json().catch(() => null)) as
+      | { method?: unknown; amountReceived?: unknown }
+      | null
     const method = (typeof body?.method === "string" ? body.method : "cash") as RealPaymentMethod
-    const settledCount = await confirmD1TablePayment(db, params.id, method)
+    const amountReceived =
+      typeof body?.amountReceived === "number" ? body.amountReceived : undefined
+    const settledCount = await confirmD1TablePayment(db, params.id, method, {
+      actorUserId: session.userId,
+      actorName: session.fullName?.trim() || session.email,
+      actorRole: session.role,
+      amountReceived,
+    })
     await notifyOpsHub({ topic: "all", type: "table.settled" })
     return { settledCount }
   }

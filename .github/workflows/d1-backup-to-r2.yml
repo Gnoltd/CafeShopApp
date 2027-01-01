@@ -9,11 +9,11 @@ on:
       target_env:
         description: "Cloudflare environment to back up"
         required: true
-        default: "staging"
+        default: "production"
         type: choice
         options:
-          - staging
           - production
+          - staging
 
 jobs:
   backup:
@@ -37,7 +37,12 @@ jobs:
           BACKUP_BUCKET: ${{ vars.D1_BACKUP_R2_BUCKET || 'phadincafe-db-backups' }}
         run: |
           set -euo pipefail
-          TARGET="${{ inputs.target_env || 'staging' }}"
+          # Scheduled nightly backups must always capture production data; manual dispatches default to production too.
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            TARGET="production"
+          else
+            TARGET="${{ inputs.target_env || 'production' }}"
+          fi
           STAMP="$(date -u +%Y-%m-%d_%H%M%SZ)"
           FILE="phadincafe-${TARGET}-${STAMP}.sql"
 

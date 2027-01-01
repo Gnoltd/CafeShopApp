@@ -7,7 +7,11 @@ import { SegmentedControl } from "@/components/motion/segmented-control"
 import { KitchenStatsFooter } from "@/components/staff/kitchen-stats-footer"
 import { formatKitchenClock } from "@/components/staff/kitchen-clock"
 import { KitchenBoard } from "@/components/staff/kitchen-board"
-import { CONFIRM_ORDER_UNSUPPORTED_ERROR, useKitchenOrders } from "@/hooks/useKitchenOrders"
+import {
+  CANCEL_ORDER_UNSUPPORTED_ERROR,
+  CONFIRM_ORDER_UNSUPPORTED_ERROR,
+  useKitchenOrders,
+} from "@/hooks/useKitchenOrders"
 import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
 import { useTableSettlement } from "@/hooks/useTableSettlement"
 import { NOTHING_TO_RECALL_ERROR } from "@/lib/supabase/order-kds"
@@ -23,6 +27,7 @@ export function KitchenDisplay() {
     isItemPending,
     handOverOrder,
     confirmOrder,
+    cancelOrder,
     recallLastOrder,
     completedCount,
     avgTimeLabel,
@@ -88,23 +93,54 @@ export function KitchenDisplay() {
   )
   // Payment step on a ready/served ticket (or merged multi-round table bill): QR or cash.
   const handleConfirmPayment = useCallback(
-    async (order: (typeof orders)[number], method: RealPaymentMethod, mergedOrders?: (typeof orders)[number][]) => {
+    async (
+      order: (typeof orders)[number],
+      method: RealPaymentMethod,
+      mergedOrders?: (typeof orders)[number][],
+      amountReceived?: number
+    ) => {
       setError(null)
       try {
         if (mergedOrders && mergedOrders.length > 1) {
           await settleOrders(
             mergedOrders.map((o) => ({ ...o, status: "served" })),
-            method
+            method,
+            amountReceived
           )
           return
         }
         if (order.status === "ready") await handOverOrder(order.id)
-        await settleOrder({ ...order, status: "served" }, method)
-      } catch {
-        setError(t("updateError"))
+        await settleOrder({ ...order, status: "served" }, method, amountReceived)
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : ""
+        setError(msg === "insufficient_amount_received" ? t("insufficientCashError") : t("updateError"))
       }
     },
     [handOverOrder, settleOrder, settleOrders, t]
+  )
+
+  const handleCancelOrder = useCallback(
+    async (orderId: string, reason: string) => {
+      setError(null)
+      try {
+        await cancelOrder(orderId, reason)
+      } catch (err: unknown) {
+        const code = err instanceof Error ? err.message : ""
+        if (code === "manager_required_for_served_cancel") {
+          setError(t("cancelServedForbidden"))
+        } else if (code === "cannot_cancel_paid_order") {
+          setError(t("cancelPaidForbidden"))
+        } else if (code === "cancel_reason_required") {
+          setError(t("cancelReasonRequired"))
+        } else if (code === CANCEL_ORDER_UNSUPPORTED_ERROR) {
+          setError(t("cancelUnsupported"))
+        } else {
+          setError(t("updateError"))
+        }
+        throw err
+      }
+    },
+    [cancelOrder, t]
   )
 
   const visibleOrders = useMemo(() => {
@@ -181,6 +217,7 @@ export function KitchenDisplay() {
               isItemPending={isItemPending}
               onConfirmPayment={handleConfirmPayment}
               onConfirmOrder={handleConfirmOrder}
+              onCancelOrder={handleCancelOrder}
             />
           </div>
           <KitchenStatsFooter orders={orders} now={now} onRecall={handleRecall} completedCount={completedCount} />

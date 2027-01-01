@@ -33,6 +33,7 @@ import {
 // vocabulary until this refactor.
 /** Thrown by confirmOrder when the active backend adapter has no confirmOrder yet. */
 export const CONFIRM_ORDER_UNSUPPORTED_ERROR = "confirm_order_unsupported"
+export const CANCEL_ORDER_UNSUPPORTED_ERROR = "cancel_order_unsupported"
 
 export { PREV_ITEM_STATUS, type KdsOrder, type KdsStatus }
 
@@ -140,6 +141,7 @@ type KitchenOrdersContextValue = {
   isItemPending: (orderId: string, itemId: string) => boolean
   handOverOrder: (orderId: string) => Promise<void>
   confirmOrder: (orderId: string) => Promise<void>
+  cancelOrder: (orderId: string, reason: string) => Promise<void>
   recallLastOrder: () => Promise<void>
   refetch: () => Promise<void>
   completedCount: number
@@ -362,6 +364,15 @@ export function KitchenOrdersProvider({
     [activePort, refetch]
   )
 
+  const cancelOrder = useCallback(
+    async (orderId: string, reason: string) => {
+      if (!activePort.cancelOrder) throw new Error(CANCEL_ORDER_UNSUPPORTED_ERROR)
+      await activePort.cancelOrder(orderId, reason)
+      await refetch.run()
+    },
+    [activePort, refetch]
+  )
+
   const recallLastOrder = useCallback(async () => {
     await activePort.recallLastCompletedOrder()
     setCompletedCount((count) => Math.max(0, count - 1))
@@ -385,6 +396,7 @@ export function KitchenOrdersProvider({
       isItemPending,
       handOverOrder,
       confirmOrder,
+      cancelOrder,
       recallLastOrder,
       refetch: refetch.run,
       completedCount,
@@ -400,6 +412,7 @@ export function KitchenOrdersProvider({
       isItemPending,
       handOverOrder,
       confirmOrder,
+      cancelOrder,
       recallLastOrder,
       refetch.run,
       completedCount,

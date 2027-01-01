@@ -106,5 +106,19 @@ export function createApiTableSessionAdapter(): TableSessionPort {
         body: { method: "cash" },
       })
     },
+
+    async cancelRound(qrToken: string, orderId: string): Promise<void> {
+      await requestJson<unknown>(
+        `/api/table/${encodeURIComponent(qrToken)}/round/${encodeURIComponent(orderId)}/cancel`,
+        { ...CODE_OPTS, method: "POST", body: {} }
+      )
+    },
+
+    async cancelRoundItem(qrToken: string, orderId: string, itemId: string): Promise<void> {
+      await requestJson<unknown>(
+        `/api/table/${encodeURIComponent(qrToken)}/round/${encodeURIComponent(orderId)}/cancel`,
+        { ...CODE_OPTS, method: "POST", body: { itemId } }
+      )
+    },
   }
 }

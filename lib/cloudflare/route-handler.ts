@@ -21,8 +21,9 @@ export type StaffRouteContext<TParams extends Record<string, string> = Record<st
   env: AppCloudflareEnv
 }
 
-export type GuestQrRouteContext = {
+export type GuestQrRouteContext<TParams extends { qrToken: string } = { qrToken: string }> = {
   request: NextRequest
+  params: TParams
   qrToken: string
   db: D1Database
   env: AppCloudflareEnv
@@ -75,16 +76,17 @@ export function withStaffRoute<TParams extends Record<string, string> = Record<s
  * Resolves `qrToken`, enforces optional D1 sliding-window rate limits with
  * `429 Retry-After`, and maps `D1DomainError` subclasses consistently.
  */
-export function withGuestQrRoute(
+export function withGuestQrRoute<TParams extends { qrToken: string } = { qrToken: string }>(
   options: GuestQrRouteOptions,
-  handler: (ctx: GuestQrRouteContext) => Promise<NextResponse | unknown>
+  handler: (ctx: GuestQrRouteContext<TParams>) => Promise<NextResponse | unknown>
 ) {
   return async (
     request: NextRequest,
-    routeContext: { params: Promise<{ qrToken: string }> }
+    routeContext: { params: Promise<TParams> }
   ): Promise<NextResponse> => {
     try {
-      const { qrToken } = await routeContext.params
+      const params = await routeContext.params
+      const { qrToken } = params
       const { db, env } = await requireD1Database()
 
       if (options.rateLimitScope) {
@@ -111,7 +113,7 @@ export function withGuestQrRoute(
         }
       }
 
-      const result = await handler({ request, qrToken, db, env })
+      const result = await handler({ request, params, qrToken, db, env })
       if (result instanceof NextResponse) return result
       return jsonNoStore(result, options.successStatus ? { status: options.successStatus } : undefined)
     } catch (error) {

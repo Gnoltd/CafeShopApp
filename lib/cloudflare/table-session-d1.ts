@@ -151,6 +151,7 @@ type D1OrderSummaryRow = {
 }
 
 type D1OrderItemSummaryRow = {
+  id: string
   order_id: string
   name_vi: string
   name_en: string
@@ -217,7 +218,7 @@ export async function getD1TableSession(db: D1Database, qrToken: string): Promis
       .all<D1OrderSummaryRow>(),
     db
       .prepare(
-        `SELECT oi.order_id, mi.name_vi, mi.name_en, oi.quantity, oi.unit_price, oi.note
+        `SELECT oi.id, oi.order_id, mi.name_vi, mi.name_en, oi.quantity, oi.unit_price, oi.note
          FROM order_items oi
          JOIN orders o ON o.id = oi.order_id
          JOIN menu_items mi ON mi.id = oi.menu_item_id
@@ -244,6 +245,7 @@ export async function getD1TableSession(db: D1Database, qrToken: string): Promis
   for (const row of orderItemsRes.results ?? []) {
     const list = itemsByOrder.get(row.order_id) ?? []
     list.push({
+      id: row.id,
       nameVi: row.name_vi,
       nameEn: row.name_en,
       quantity: row.quantity,
@@ -255,7 +257,7 @@ export async function getD1TableSession(db: D1Database, qrToken: string): Promis
 
   let unpaidTotal = 0
   const rounds: TableSessionRound[] = (ordersRes.results ?? []).map((o) => {
-    if (o.payment_status === "pending") unpaidTotal += o.total
+    if (o.payment_status === "pending" && o.status !== "cancelled") unpaidTotal += o.total
     return {
       id: o.id,
       createdAt: Date.parse(o.created_at),
@@ -396,9 +398,8 @@ export async function addD1CartItem(
   if (!tableRow) {
     throw new D1TableSessionError("table_not_found", "table_not_found", 404)
   }
-  if (tableRow.status === "cleaning") {
-    throw new D1TableSessionError("table_is_cleaning", "table_is_cleaning", 409)
-  }
+  // Binary table occupancy: legacy `cleaning` status is treated as `available`
+  // so settled tables are never permanently locked for the next guest.
 
   const menuItem = (preReadResults[itemSlot]?.results?.[0] ?? null) as {
     id: string
@@ -448,7 +449,7 @@ export async function addD1CartItem(
         .bind(newSessionId, tableRow.id),
       db
         .prepare(
-          "UPDATE tables SET status = 'occupied', cleaning_notified_at = NULL WHERE id = ? AND status = 'available'"
+          "UPDATE tables SET status = 'occupied', cleaning_notified_at = NULL WHERE id = ? AND status IN ('available', 'cleaning')"
         )
         .bind(tableRow.id),
       db
@@ -855,7 +856,9 @@ export async function checkoutD1TableSessionCash(
   }
 
   const unpaidRes = await db
-    .prepare("SELECT id, total FROM orders WHERE table_session_id = ? AND payment_status = 'pending'")
+    .prepare(
+      "SELECT id, total FROM orders WHERE table_session_id = ? AND payment_status = 'pending' AND status <> 'cancelled'"
+    )
     .bind(session.id)
     .all<{ id: string; total: number }>()
 
@@ -872,7 +875,7 @@ export async function checkoutD1TableSessionCash(
         `UPDATE orders
          SET payment_method = 'cash',
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE table_session_id = ? AND payment_status = 'pending'`
+         WHERE table_session_id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
       )
       .bind(session.id),
     db
@@ -891,4 +894,204 @@ export async function checkoutD1TableSessionCash(
     orderIds: unpaid.map((o) => o.id),
     chargeTotal,
   }
+}
+
+const GUEST_SELF_CANCEL_ACTOR = "Khách tại bàn"
+const GUEST_SELF_CANCEL_REASON = "Khách tự hủy trước khi quầy xác nhận"
+
+/**
+ * Allows a guest to cancel an entire round ONLY while it is still unconfirmed
+ * at the counter (`orders.status = 'paid'` & `payment_status = 'pending'`).
+ * Atomically fails with `409 order_already_in_preparation` if staff already
+ * clicked "Confirm order" (`preparing`) or progressed the ticket.
+ */
+export async function cancelD1GuestRound(
+  db: D1Database,
+  qrToken: string,
+  orderId: string
+): Promise<{ orderId: string; cancelledRound: true; remainingTotal: 0 }> {
+  const cleanOrderId = orderId.trim()
+  if (!cleanOrderId) {
+    throw new D1TableSessionError("order_not_found", "order_not_found", 404)
+  }
+
+  const table = await resolveTableByToken(db, qrToken)
+  const session = await db
+    .prepare("SELECT id FROM table_sessions WHERE table_id = ? AND status = 'active' LIMIT 1")
+    .bind(table.id)
+    .first<{ id: string }>()
+  if (!session) {
+    throw new D1TableSessionError("no_active_session", "no_active_session", 404)
+  }
+
+  const order = await db
+    .prepare(
+      `SELECT id, status, payment_status, total
+       FROM orders
+       WHERE id = ? AND table_session_id = ?`
+    )
+    .bind(cleanOrderId, session.id)
+    .first<{ id: string; status: string; payment_status: string; total: number }>()
+
+  if (!order) {
+    throw new D1TableSessionError("order_not_found", "order_not_found", 404)
+  }
+  if (order.status === "cancelled") {
+    throw new D1TableSessionError("already_cancelled", "already_cancelled", 409)
+  }
+  if (order.status !== "paid" || order.payment_status !== "pending") {
+    throw new D1TableSessionError("order_already_in_preparation", "order_already_in_preparation", 409)
+  }
+
+  const updated = await db
+    .prepare(
+      `UPDATE orders
+       SET status = 'cancelled',
+           payment_status = 'failed',
+           cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+           cancelled_by = NULL,
+           cancelled_by_name = ?,
+           cancel_reason = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?
+         AND table_session_id = ?
+         AND status = 'paid'
+         AND payment_status = 'pending'
+       RETURNING id`
+    )
+    .bind(GUEST_SELF_CANCEL_ACTOR, GUEST_SELF_CANCEL_REASON, cleanOrderId, session.id)
+    .first<{ id: string }>()
+
+  if (!updated) {
+    throw new D1TableSessionError("order_already_in_preparation", "order_already_in_preparation", 409)
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO order_audit_logs
+         (id, order_id, table_id, action, actor_user_id, actor_name, actor_role,
+          expected_amount, reason, metadata_json)
+       VALUES (?, ?, ?, 'order_cancelled', NULL, ?, 'guest', ?, ?, ?)`
+    )
+    .bind(
+      crypto.randomUUID(),
+      order.id,
+      table.id,
+      GUEST_SELF_CANCEL_ACTOR,
+      order.total,
+      GUEST_SELF_CANCEL_REASON,
+      JSON.stringify({ scope: "guest_round" })
+    )
+    .run()
+
+  return { orderId: order.id, cancelledRound: true, remainingTotal: 0 }
+}
+
+/**
+ * Allows a guest to remove a single item from an unconfirmed round
+ * (`orders.status = 'paid'` & `payment_status = 'pending'`).
+ * If removing the last remaining item in the round, delegates to `cancelD1GuestRound`.
+ * Otherwise atomically deletes the item and recalculates `orders.subtotal` / `orders.total`.
+ */
+export async function cancelD1GuestOrderItem(
+  db: D1Database,
+  qrToken: string,
+  orderId: string,
+  orderItemId: string
+): Promise<{ orderId: string; cancelledRound: boolean; remainingTotal: number }> {
+  const cleanOrderId = orderId.trim()
+  const cleanItemId = orderItemId.trim()
+  if (!cleanOrderId || !cleanItemId) {
+    throw new D1TableSessionError("order_item_not_found", "order_item_not_found", 404)
+  }
+
+  const table = await resolveTableByToken(db, qrToken)
+  const session = await db
+    .prepare("SELECT id FROM table_sessions WHERE table_id = ? AND status = 'active' LIMIT 1")
+    .bind(table.id)
+    .first<{ id: string }>()
+  if (!session) {
+    throw new D1TableSessionError("no_active_session", "no_active_session", 404)
+  }
+
+  const order = await db
+    .prepare(
+      `SELECT id, status, payment_status, discount_amount, tax_amount
+       FROM orders
+       WHERE id = ? AND table_session_id = ?`
+    )
+    .bind(cleanOrderId, session.id)
+    .first<{
+      id: string
+      status: string
+      payment_status: string
+      discount_amount: number
+      tax_amount: number
+    }>()
+
+  if (!order) {
+    throw new D1TableSessionError("order_not_found", "order_not_found", 404)
+  }
+  if (order.status === "cancelled") {
+    throw new D1TableSessionError("already_cancelled", "already_cancelled", 409)
+  }
+  if (order.status !== "paid" || order.payment_status !== "pending") {
+    throw new D1TableSessionError("order_already_in_preparation", "order_already_in_preparation", 409)
+  }
+
+  const itemsRes = await db
+    .prepare("SELECT id, subtotal FROM order_items WHERE order_id = ?")
+    .bind(cleanOrderId)
+    .all<{ id: string; subtotal: number }>()
+  const items = itemsRes.results ?? []
+  const target = items.find((i) => i.id === cleanItemId)
+  if (!target) {
+    throw new D1TableSessionError("order_item_not_found", "order_item_not_found", 404)
+  }
+
+  if (items.length <= 1) {
+    return cancelD1GuestRound(db, qrToken, cleanOrderId)
+  }
+
+  const remainingSubtotal = items
+    .filter((i) => i.id !== cleanItemId)
+    .reduce((sum, i) => sum + i.subtotal, 0)
+  const remainingTotal = Math.max(0, remainingSubtotal - order.discount_amount + order.tax_amount)
+
+  const batchRes = await db.batch([
+    db
+      .prepare(
+        `DELETE FROM order_items
+         WHERE id = ?
+           AND order_id = ?
+           AND EXISTS (
+             SELECT 1 FROM orders
+             WHERE id = ?
+               AND table_session_id = ?
+               AND status = 'paid'
+               AND payment_status = 'pending'
+           )`
+      )
+      .bind(cleanItemId, cleanOrderId, cleanOrderId, session.id),
+    db
+      .prepare(
+        `UPDATE orders
+         SET subtotal = ?,
+             total = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?
+           AND table_session_id = ?
+           AND status = 'paid'
+           AND payment_status = 'pending'`
+      )
+      .bind(remainingSubtotal, remainingTotal, cleanOrderId, session.id),
+  ])
+
+  const deletedChanges = batchRes[0]?.meta?.changes ?? 0
+  const updatedChanges = batchRes[1]?.meta?.changes ?? 0
+  if (deletedChanges === 0 || updatedChanges === 0) {
+    throw new D1TableSessionError("order_already_in_preparation", "order_already_in_preparation", 409)
+  }
+
+  return { orderId: cleanOrderId, cancelledRound: false, remainingTotal }
 }

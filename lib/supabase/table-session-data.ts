@@ -15,6 +15,7 @@ export type TableSessionCartItem = {
 }
 
 export type TableSessionRoundItem = {
+  id?: string
   nameVi: string
   nameEn: string
   quantity: number
@@ -77,6 +78,10 @@ export type TableSessionPort = {
   placeRound: (qrToken: string, submissionId?: string) => Promise<PlaceTableRoundResult>
   abandonSession: (qrToken: string) => Promise<boolean>
   requestBill: (qrToken: string) => Promise<void>
+  /** Guest cancels a whole unconfirmed round (`status === 'paid'`). */
+  cancelRound?: (qrToken: string, orderId: string) => Promise<void>
+  /** Guest cancels a single item inside an unconfirmed round (`status === 'paid'`). */
+  cancelRoundItem?: (qrToken: string, orderId: string, itemId: string) => Promise<void>
 }
 
 type GetTableSessionJson = {

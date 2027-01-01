@@ -31,6 +31,7 @@ export function RevenueReport({ port: injectedPort }: { port?: RevenuePort }) {
   )
   const [range, setRange] = useState<RevenueRange>("today")
   const [orders, setOrders] = useState<KdsOrderRow[]>([])
+  const [cancelledOrders, setCancelledOrders] = useState<KdsOrderRow[]>([])
   const [state, setState] = useState<"loading" | "ready" | "error">("loading")
   const [page, setPage] = useState(0)
   const [hoverDay, setHoverDay] = useState<string | null>(null)
@@ -41,11 +42,17 @@ export function RevenueReport({ port: injectedPort }: { port?: RevenuePort }) {
 
   useEffect(() => {
     let cancelled = false
-    port
-      .getPaidOrders(bounds.fromIso, bounds.toIso)
-      .then((rows) => {
+    const loader = port.getRevenueSnapshot
+      ? port.getRevenueSnapshot(bounds.fromIso, bounds.toIso)
+      : port.getPaidOrders(bounds.fromIso, bounds.toIso).then((rows) => ({
+          orders: rows,
+          cancelledOrders: [] as KdsOrderRow[],
+        }))
+    loader
+      .then((snap) => {
         if (cancelled) return
-        setOrders(rows)
+        setOrders(snap.orders)
+        setCancelledOrders(snap.cancelledOrders)
         setState("ready")
       })
       .catch(() => !cancelled && setState("error"))
@@ -70,13 +77,24 @@ export function RevenueReport({ port: injectedPort }: { port?: RevenuePort }) {
   const dayLabel = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`
 
   function exportCsv() {
-    const header = [t("colTime"), t("colOrder"), t("colTable"), t("colItems"), t("colMethod"), t("colAmount")]
+    const header = [
+      t("colTime"),
+      t("colOrder"),
+      t("colTable"),
+      t("colItems"),
+      t("colMethod"),
+      t("colCashier"),
+      t("colReceived"),
+      t("colAmount"),
+    ]
     const rows = orders.map((o) => [
       new Date(o.paidAt ?? o.createdAt).toISOString(),
       formatOrderId(o.id),
       o.table ?? "",
       String(o.items.reduce((n, i) => n + i.quantity, 0)),
       methodLabel(methodOf(o)),
+      o.paidByName ?? "",
+      String(o.amountReceived ?? o.total),
       String(o.total),
     ])
     const csv = [header, ...rows].map((r) => r.map((c) => `"${c.replaceAll('"', '""')}"`).join(",")).join("\n")
@@ -223,6 +241,8 @@ export function RevenueReport({ port: injectedPort }: { port?: RevenuePort }) {
                   <th className="px-4 py-2.5 font-bold">{t("colTable")}</th>
                   <th className="px-4 py-2.5 text-right font-bold">{t("colItems")}</th>
                   <th className="px-4 py-2.5 font-bold">{t("colMethod")}</th>
+                  <th className="px-4 py-2.5 font-bold">{t("colCashier")}</th>
+                  <th className="px-4 py-2.5 text-right font-bold">{t("colReceived")}</th>
                   <th className="px-4 py-2.5 text-right font-bold">{t("colAmount")}</th>
                 </tr>
               </thead>
@@ -239,6 +259,10 @@ export function RevenueReport({ port: injectedPort }: { port?: RevenuePort }) {
                         <span className={cn("nb-border-sm inline-block rounded-full px-2.5 py-0.5 text-[11px] font-extrabold whitespace-nowrap", METHOD_STYLES[method].pill)}>
                           {methodLabel(method)}
                         </span>
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{o.paidByName ?? "—"}</td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums text-muted-foreground">
+                        {formatVND(o.amountReceived ?? o.total)}
                       </td>
                       <td className="px-4 py-2.5 text-right font-extrabold whitespace-nowrap tabular-nums">{formatVND(o.total)}</td>
                     </tr>
@@ -258,6 +282,40 @@ export function RevenueReport({ port: injectedPort }: { port?: RevenuePort }) {
           </div>
         )}
       </section>
+
+      {cancelledOrders.length > 0 && (
+        <section className="nb-border nb-shadow-sm overflow-hidden rounded-xl bg-card">
+          <h3 className="border-b-2 border-ink px-4 py-3 text-base font-extrabold text-destructive">
+            {t("cancelledSection", { count: cancelledOrders.length })}
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b text-left text-xs text-muted-foreground uppercase">
+                  <th className="px-4 py-2.5 font-bold">{t("colTime")}</th>
+                  <th className="px-4 py-2.5 font-bold">{t("colOrder")}</th>
+                  <th className="px-4 py-2.5 font-bold">{t("colTable")}</th>
+                  <th className="px-4 py-2.5 font-bold">{t("colCancelledBy")}</th>
+                  <th className="px-4 py-2.5 font-bold">{t("colCancelReason")}</th>
+                  <th className="px-4 py-2.5 text-right font-bold">{t("colAmount")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {cancelledOrders.map((o) => (
+                  <tr key={o.id}>
+                    <td className="px-4 py-2.5 whitespace-nowrap tabular-nums">{timeLabel(o.cancelledAt ?? o.createdAt)}</td>
+                    <td className="px-4 py-2.5 font-bold whitespace-nowrap">#{formatOrderId(o.id)}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">{o.table ?? "—"}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">{o.cancelledByName ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-muted-foreground">{o.cancelReason ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-right font-bold whitespace-nowrap tabular-nums text-destructive">{formatVND(o.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   )
 }

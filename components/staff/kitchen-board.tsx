@@ -2,10 +2,13 @@
 
 import { useMemo, useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
-import { Banknote, Check, CheckCircle2, Coffee, MessageSquareQuote, QrCode, ShoppingBag, Undo2, Utensils } from "lucide-react"
+import { Banknote, Check, CheckCircle2, Coffee, MessageSquareQuote, QrCode, ShoppingBag, Undo2, Utensils, XCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { formatOrderId, formatVND } from "@/lib/format"
 import { SegmentedControl } from "@/components/motion/segmented-control"
+import { FormDialog } from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import type { KdsStatus, KdsOrder } from "@/hooks/useKitchenOrders"
 import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
 import {
@@ -50,6 +53,7 @@ export function KitchenBoard({
   isItemPending,
   onConfirmPayment,
   onConfirmOrder,
+  onCancelOrder,
 }: {
   orders: KdsOrder[]
   now: number
@@ -57,13 +61,42 @@ export function KitchenBoard({
   onRegressItem: (orderId: string, itemId: string) => void
   onHandOver: (orderId: string) => void
   isItemPending: (orderId: string, itemId: string) => boolean
-  onConfirmPayment: (order: KdsOrder, method: RealPaymentMethod, mergedOrders?: KdsOrder[]) => void | Promise<void>
+  onConfirmPayment: (
+    order: KdsOrder,
+    method: RealPaymentMethod,
+    mergedOrders?: KdsOrder[],
+    amountReceived?: number
+  ) => void | Promise<void>
   onConfirmOrder: (orderId: string) => void
+  onCancelOrder?: (orderId: string, reason: string) => void | Promise<void>
 }) {
   const t = useTranslations("KitchenDisplay")
   const locale = useLocale()
   const [mobileColumn, setMobileColumn] = useState<KdsStatus>("paid")
+  const [cancelTarget, setCancelTarget] = useState<KdsOrder | null>(null)
+  const [cancelReason, setCancelReason] = useState("")
+  const [isCancelling, setIsCancelling] = useState(false)
   const boardColumns = useMemo(() => buildKdsBoardColumns(orders), [orders])
+
+  const presetReasons = [
+    t("cancelPresetCustomerChanged"),
+    t("cancelPresetOutOfStock"),
+    t("cancelPresetMistake"),
+  ]
+
+  async function submitCancel() {
+    if (!cancelTarget || !onCancelOrder) return
+    const trimmed = cancelReason.trim()
+    if (trimmed.length < 3) return
+    setIsCancelling(true)
+    try {
+      await onCancelOrder(cancelTarget.id, trimmed)
+      setCancelTarget(null)
+      setCancelReason("")
+    } finally {
+      setIsCancelling(false)
+    }
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -113,6 +146,14 @@ export function KitchenBoard({
                     isItemPending={isItemPending}
                     onConfirmPayment={onConfirmPayment}
                     onConfirmOrder={onConfirmOrder}
+                    onRequestCancel={
+                      onCancelOrder
+                        ? (target) => {
+                            setCancelTarget(target)
+                            setCancelReason("")
+                          }
+                        : undefined
+                    }
                   />
                 ))}
               </div>
@@ -120,6 +161,78 @@ export function KitchenBoard({
           )
         })}
       </div>
+      {cancelTarget && (
+        <FormDialog
+          onClose={() => {
+            if (!isCancelling) {
+              setCancelTarget(null)
+              setCancelReason("")
+            }
+          }}
+          size="md"
+          title={t("cancelOrderTitle", { id: formatOrderId(cancelTarget.id) })}
+          isBusy={isCancelling}
+          footer={
+            <>
+              <Button
+                variant="neubrutal"
+                className="bg-card text-foreground"
+                disabled={isCancelling}
+                onClick={() => {
+                  setCancelTarget(null)
+                  setCancelReason("")
+                }}
+              >
+                {t("cancel")}
+              </Button>
+              <Button
+                variant="neubrutal"
+                className="bg-destructive text-white"
+                disabled={isCancelling || cancelReason.trim().length < 3}
+                onClick={submitCancel}
+              >
+                {t("confirmCancelOrder")}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-muted-foreground">
+            {cancelTarget.status === "served"
+              ? t("cancelServedWarning")
+              : t("cancelOrderHint")}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {presetReasons.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setCancelReason(preset)}
+                className={cn(
+                  "nb-border-sm rounded-full px-3 py-1.5 text-xs font-bold transition-colors",
+                  cancelReason === preset
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-card-foreground hover:bg-muted/80"
+                )}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="cancel-order-reason" className="text-xs font-bold text-muted-foreground">
+              {t("cancelReasonLabel")}
+            </label>
+            <Input
+              id="cancel-order-reason"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder={t("cancelReasonPlaceholder")}
+              maxLength={300}
+              className="h-10"
+            />
+          </div>
+        </FormDialog>
+      )}
     </div>
   )
 }
@@ -135,6 +248,7 @@ function Ticket({
   isItemPending,
   onConfirmPayment,
   onConfirmOrder,
+  onRequestCancel,
 }: {
   order: KdsOrder
   mergedOrders: KdsOrder[]
@@ -144,13 +258,21 @@ function Ticket({
   onRegressItem: (orderId: string, itemId: string) => void
   onHandOver: (orderId: string) => void
   isItemPending: (orderId: string, itemId: string) => boolean
-  onConfirmPayment: (order: KdsOrder, method: RealPaymentMethod, mergedOrders?: KdsOrder[]) => void | Promise<void>
+  onConfirmPayment: (
+    order: KdsOrder,
+    method: RealPaymentMethod,
+    mergedOrders?: KdsOrder[],
+    amountReceived?: number
+  ) => void | Promise<void>
   onConfirmOrder: (orderId: string) => void
+  onRequestCancel?: (order: KdsOrder) => void
 }) {
   const t = useTranslations("KitchenDisplay")
   // Local only: "Xác nhận hoàn thành" opens the QR / cash choice; nothing is written until a method is picked.
   const [isPaying, setIsPaying] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [cashTenderedInput, setCashTenderedInput] = useState("")
+  const [cashInputError, setCashInputError] = useState<string | null>(null)
   const done = order.items.filter((item) => item.status !== "preparing").length
   const late = now - order.createdAt >= 600000
   const isNew = order.status === "paid" || order.status === "pending_payment"
@@ -160,14 +282,36 @@ function Ticket({
   const regressTarget = regressTargetFor(order)
   const undoTarget = regressTarget && regressTarget.status === "ready" ? regressTarget : null
 
+  const trimmedCash = cashTenderedInput.replace(/[^\d]/g, "")
+  const parsedCash = trimmedCash.length > 0 ? Number.parseInt(trimmedCash, 10) : undefined
+  const changeAmount =
+    parsedCash !== undefined && Number.isFinite(parsedCash) && parsedCash >= order.total
+      ? parsedCash - order.total
+      : null
+
   async function pay(method: RealPaymentMethod) {
+    setCashInputError(null)
+    if (method === "cash" && parsedCash !== undefined) {
+      if (!Number.isFinite(parsedCash) || parsedCash < order.total) {
+        setCashInputError(t("insufficientCashError"))
+        return
+      }
+    }
+    const explicitAmount = method === "cash" ? parsedCash : undefined
     setIsSubmitting(true)
     try {
       if (mergedOrders.length > 1) {
-        await onConfirmPayment(order, method, mergedOrders)
+        if (explicitAmount !== undefined) {
+          await onConfirmPayment(order, method, mergedOrders, explicitAmount)
+        } else {
+          await onConfirmPayment(order, method, mergedOrders)
+        }
+      } else if (explicitAmount !== undefined) {
+        await onConfirmPayment(order, method, undefined, explicitAmount)
       } else {
         await onConfirmPayment(order, method)
       }
+      setCashTenderedInput("")
     } finally {
       setIsSubmitting(false)
       setIsPaying(false)
@@ -276,18 +420,31 @@ function Ticket({
         })}
       </div>
 
-      {isNew ? (
-        <button
-          type="button"
-          onClick={() => onConfirmOrder(order.id)}
-          className="nb-border nb-shadow-sm nb-press flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-extrabold tracking-wide text-primary-foreground uppercase"
-        >
-          <Check className="size-5" />
-          {t("confirmOrder")}
-        </button>
-      ) : showPayment ? (
+      {showPayment && (
         <div className="flex flex-col gap-2">
           <p className="text-center text-[13px] font-extrabold tabular-nums">{t("collectPayment", { total: formatVND(order.total) })}</p>
+          <div className="flex flex-col gap-1">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={cashTenderedInput}
+              onChange={(e) => {
+                setCashTenderedInput(e.target.value)
+                setCashInputError(null)
+              }}
+              aria-label={t("cashReceivedLabel")}
+              placeholder={t("cashReceivedPlaceholder", { total: formatVND(order.total) })}
+              className="nb-border-sm h-9 w-full rounded-lg bg-background px-2.5 text-xs font-semibold tabular-nums text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+            />
+            {changeAmount !== null && changeAmount > 0 && (
+              <p className="text-right text-[11px] font-bold tabular-nums text-success">
+                {t("cashChangeLabel", { change: formatVND(changeAmount) })}
+              </p>
+            )}
+            {cashInputError && (
+              <p className="text-[11px] font-bold text-destructive">{cashInputError}</p>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -314,7 +471,17 @@ function Ticket({
             </button>
           )}
         </div>
-      ) : order.status === "ready" ? (
+      )}
+      {!showPayment && isNew ? (
+        <button
+          type="button"
+          onClick={() => onConfirmOrder(order.id)}
+          className="nb-border nb-shadow-sm nb-press flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-extrabold tracking-wide text-primary-foreground uppercase"
+        >
+          <Check className="size-5" />
+          {t("confirmOrder")}
+        </button>
+      ) : !showPayment && order.status === "ready" ? (
         <button
           type="button"
           // Dine-in unpaid rounds hand over straight into the table's consolidated
@@ -326,7 +493,7 @@ function Ticket({
           <CheckCircle2 className="size-5" />
           {t("confirmComplete")}
         </button>
-      ) : isPreparing ? (
+      ) : !showPayment && isPreparing ? (
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
@@ -340,6 +507,18 @@ function Ticket({
           <p className="text-center text-[11px] font-medium text-muted-foreground">{t("autoReadyHint")}</p>
         </div>
       ) : null}
+
+      {isUnpaid && onRequestCancel && mergedOrders.length <= 1 && (
+        <button
+          type="button"
+          disabled={isSubmitting}
+          onClick={() => onRequestCancel(order)}
+          className="flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-destructive/30 px-2.5 text-xs font-bold text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-40"
+        >
+          <XCircle className="size-3.5" />
+          {t("cancelOrderAction")}
+        </button>
+      )}
     </article>
   )
 }

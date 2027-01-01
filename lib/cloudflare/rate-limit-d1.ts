@@ -3,7 +3,7 @@ import { sha256Hex } from "./auth"
 const ROUND_LIMIT_MAX_REQUESTS = 20
 const ROUND_LIMIT_WINDOW_MS = 60 * 1000
 
-export type GuestRateLimitScope = "round" | "cart" | "checkout" | "abandon" | "scan"
+export type GuestRateLimitScope = "round" | "cart" | "checkout" | "abandon" | "scan" | "cancel"
 
 const SCOPE_LIMITS: Record<GuestRateLimitScope, { maxRequests: number; windowMs: number }> = {
   round: { maxRequests: ROUND_LIMIT_MAX_REQUESTS, windowMs: ROUND_LIMIT_WINDOW_MS },
@@ -11,6 +11,7 @@ const SCOPE_LIMITS: Record<GuestRateLimitScope, { maxRequests: number; windowMs:
   checkout: { maxRequests: 15, windowMs: 60 * 1000 },
   abandon: { maxRequests: 15, windowMs: 60 * 1000 },
   scan: { maxRequests: 30, windowMs: 60 * 1000 },
+  cancel: { maxRequests: 10, windowMs: 60 * 1000 },
 }
 
 type RateRow = {

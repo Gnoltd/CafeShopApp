@@ -62,6 +62,13 @@ export function createApiKdsPreparationAdapter(): KdsPreparationPort {
       )
     },
 
+    async cancelOrder(orderId: string, reason: string): Promise<void> {
+      await requestJson<{ ok: boolean }>(
+        `/api/staff/kds/orders/${encodeURIComponent(orderId)}/cancel`,
+        { ...CODE_OPTS, method: "POST", body: { reason } }
+      )
+    },
+
     async recallLastCompletedOrder(): Promise<void> {
       await requestJson<{ ok: boolean }>("/api/staff/kds/recall", {
         ...CODE_OPTS,
@@ -90,25 +97,48 @@ export function createApiTableSettlementAdapter(): TableSettlementPort {
       })
     },
 
-    async settleTable(tableId: string, method: RealPaymentMethod = "cash"): Promise<number> {
+    async settleTable(
+      tableId: string,
+      method: RealPaymentMethod = "cash",
+      amountReceived?: number
+    ): Promise<number> {
       const data = await requestJson<{ settledCount: number }>(
         `/api/staff/tables/${encodeURIComponent(tableId)}/settle`,
-        { ...CODE_OPTS, method: "POST", body: { method } }
+        {
+          ...CODE_OPTS,
+          method: "POST",
+          body: amountReceived !== undefined ? { method, amountReceived } : { method },
+        }
       )
       return data.settledCount
     },
 
-    async settleOrder(order: SettleableOrder, method: RealPaymentMethod = "cash"): Promise<void> {
+    async settleOrder(
+      order: SettleableOrder,
+      method: RealPaymentMethod = "cash",
+      amountReceived?: number
+    ): Promise<void> {
       await requestJson<{ ok: boolean }>(
         `/api/staff/kds/orders/${encodeURIComponent(order.id)}/settle`,
-        { ...CODE_OPTS, method: "POST", body: { status: order.status, method } }
+        {
+          ...CODE_OPTS,
+          method: "POST",
+          body:
+            amountReceived !== undefined
+              ? { status: order.status, method, amountReceived }
+              : { status: order.status, method },
+        }
       )
     },
 
-    async settleOrders(orders: SettleableOrder[], method: RealPaymentMethod = "cash"): Promise<void> {
+    async settleOrders(
+      orders: SettleableOrder[],
+      method: RealPaymentMethod = "cash",
+      amountReceived?: number
+    ): Promise<void> {
       if (orders.length === 0) return
       if (orders.length === 1) {
-        await this.settleOrder(orders[0]!, method)
+        await this.settleOrder(orders[0]!, method, amountReceived)
         return
       }
       const [primary, ...rest] = orders
@@ -121,6 +151,7 @@ export function createApiTableSettlementAdapter(): TableSettlementPort {
             status: "served",
             method,
             mergeOrderIds: rest.map((o) => o.id),
+            ...(amountReceived !== undefined ? { amountReceived } : {}),
           },
         }
       )
@@ -137,6 +168,20 @@ export function createApiRevenueAdapter(): RevenuePort {
         CODE_OPTS
       )
       return data.orders
+    },
+    async getRevenueSnapshot(
+      fromIso: string,
+      toIso: string
+    ): Promise<{ orders: KdsOrderRow[]; cancelledOrders: KdsOrderRow[] }> {
+      const params = new URLSearchParams({ from: fromIso, to: toIso })
+      const data = await requestJson<{ orders: KdsOrderRow[]; cancelledOrders?: KdsOrderRow[] }>(
+        `/api/admin/revenue?${params.toString()}`,
+        CODE_OPTS
+      )
+      return {
+        orders: data.orders,
+        cancelledOrders: data.cancelledOrders ?? [],
+      }
     },
   }
 }

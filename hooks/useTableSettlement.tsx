@@ -40,9 +40,9 @@ export type TableSettlementActions = {
     orders: readonly Pick<KdsOrderRow, "id" | "status" | "tableId">[],
     tableId?: string
   ) => Promise<void>
-  settleTableCash: (tableId: string) => Promise<void>
-  settleOrder: (order: SettleableOrder, method?: RealPaymentMethod) => Promise<void>
-  settleOrders: (orders: SettleableOrder[], method?: RealPaymentMethod) => Promise<void>
+  settleTableCash: (tableId: string, amountReceived?: number) => Promise<void>
+  settleOrder: (order: SettleableOrder, method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
+  settleOrders: (orders: SettleableOrder[], method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
 }
 
 /**
@@ -59,21 +59,37 @@ export function createTableSettlementActions(
       await port.serveOrders(readyOrderIds)
       await onSettled?.()
     },
-    async settleTableCash(tableId) {
-      await port.settleTable(tableId, "cash")
+    async settleTableCash(tableId, amountReceived) {
+      if (amountReceived !== undefined) {
+        await port.settleTable(tableId, "cash", amountReceived)
+      } else {
+        await port.settleTable(tableId, "cash")
+      }
       await onSettled?.()
     },
-    async settleOrder(order, method = "cash") {
-      await port.settleOrder(order, method)
+    async settleOrder(order, method = "cash", amountReceived) {
+      if (amountReceived !== undefined) {
+        await port.settleOrder(order, method, amountReceived)
+      } else {
+        await port.settleOrder(order, method)
+      }
       await onSettled?.()
     },
-    async settleOrders(orders, method = "cash") {
+    async settleOrders(orders, method = "cash", amountReceived) {
       if (orders.length === 0) return
       if (port.settleOrders) {
-        await port.settleOrders(orders, method)
+        if (amountReceived !== undefined) {
+          await port.settleOrders(orders, method, amountReceived)
+        } else {
+          await port.settleOrders(orders, method)
+        }
       } else {
         for (const order of orders) {
-          await port.settleOrder(order, method)
+          if (amountReceived !== undefined) {
+            await port.settleOrder(order, method, amountReceived)
+          } else {
+            await port.settleOrder(order, method)
+          }
         }
       }
       await onSettled?.()

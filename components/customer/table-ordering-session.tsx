@@ -79,6 +79,13 @@ export function TableOrderingSession({
   const placeOrderErrorMessage =
     session.error === "place_round" ? t("placeOrderFailed") : null
 
+  const cancelRoundErrorMessage =
+    session.error === "cancel_round_locked"
+      ? t("cancelRoundLockedError")
+      : session.error === "cancel_round"
+        ? t("cancelRoundError")
+        : null
+
   return (
     <div className="mx-auto w-full max-w-2xl md:max-w-6xl">
       {session.hasStaleData && (
@@ -122,10 +129,14 @@ export function TableOrderingSession({
           paymentPending={session.paymentPending}
           isPlacingRound={session.isPlacingRound}
           placeOrderError={placeOrderErrorMessage}
+          cancelRoundError={cancelRoundErrorMessage}
           pendingCartItemIds={session.pendingCartItemIds}
+          cancellingRoundIds={session.cancellingRoundIds}
           onUpdateQuantity={handleUpdateQuantity}
           onRemoveItem={handleRemoveItem}
           onPlaceOrder={handlePlaceOrder}
+          onCancelRound={(orderId) => session.cancelRound(orderId)}
+          onCancelRoundItem={(orderId, itemId) => session.cancelRoundItem(orderId, itemId)}
           onOpenCheckBill={() => setIsCheckBillOpen(true)}
         />
       )}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { KitchenBoard } from "./kitchen-board"
 import type { KdsOrder } from "@/hooks/useKitchenOrders"
@@ -184,5 +184,50 @@ describe("KitchenBoard ticket workflow", () => {
       "qr",
       [round1, round2]
     )
+  })
+
+  it("validates cash tendered input, passes amountReceived, and requires a reason before cancelling an order", async () => {
+    const onConfirmPayment = vi.fn()
+    const onCancelOrder = vi.fn()
+    const order = makeOrder({
+      id: "order-cash-cancel",
+      orderType: "dine-in",
+      tableId: "t1",
+      status: "served",
+      paymentStatus: "pending",
+      total: 50_000,
+      items: [item("a", "served")],
+    })
+    renderBoard([order], { onConfirmPayment, onCancelOrder })
+
+    // Entering less than order.total blocks cash confirmation with an error.
+    const cashInput = screen.getByLabelText("KitchenDisplay.cashReceivedLabel")
+    fireEvent.change(cashInput, { target: { value: "30000" } })
+    fireEvent.click(screen.getByRole("button", { name: "KitchenDisplay.payCash" }))
+    expect(onConfirmPayment).not.toHaveBeenCalled()
+    expect(screen.getByText("KitchenDisplay.insufficientCashError")).toBeInTheDocument()
+
+    // Entering 100,000 passes amountReceived=100000 cleanly.
+    fireEvent.change(cashInput, { target: { value: "100000" } })
+    fireEvent.click(screen.getByRole("button", { name: "KitchenDisplay.payCash" }))
+    await waitFor(() => {
+      expect(onConfirmPayment).toHaveBeenCalledWith(order, "cash", undefined, 100_000)
+    })
+
+    // Wait for async pay() submitting flag to settle before clicking Cancel order.
+    const cancelActionBtn = screen.getByRole("button", { name: "KitchenDisplay.cancelOrderAction" })
+    await waitFor(() => expect(cancelActionBtn).not.toBeDisabled())
+    fireEvent.click(cancelActionBtn)
+
+    const confirmCancelBtn = await screen.findByRole("button", { name: "KitchenDisplay.confirmCancelOrder" })
+    expect(confirmCancelBtn).toBeDisabled()
+    fireEvent.change(screen.getByLabelText("KitchenDisplay.cancelReasonLabel"), {
+      target: { value: "Customer left early" },
+    })
+    expect(confirmCancelBtn).not.toBeDisabled()
+    fireEvent.click(confirmCancelBtn)
+    await waitFor(() => {
+      expect(onCancelOrder).toHaveBeenCalledWith("order-cash-cancel", "Customer left early")
+    })
   })
 })

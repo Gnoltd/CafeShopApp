@@ -37,6 +37,8 @@ export type TableSessionErrorKind =
   | "stale_cart_item"
   | "cart_update"
   | "place_round"
+  | "cancel_round_locked"
+  | "cancel_round"
 
 export type UseTableSessionOptions = {
   port?: TableSessionPort
@@ -62,12 +64,15 @@ export type TableSessionState = {
   hasStaleData: boolean
   showIdlePrompt: boolean
   pendingCartItemIds: Set<string>
+  cancellingRoundIds: Set<string>
   isPlacingRound: boolean
   error: TableSessionErrorKind | null
   addItem: (input: AddCartItemInput) => Promise<void>
   updateQuantity: (cartItemId: string, quantity: number) => Promise<void>
   removeItem: (cartItemId: string) => Promise<void>
   placeRound: () => Promise<PlaceTableRoundResult | null>
+  cancelRound: (orderId: string) => Promise<void>
+  cancelRoundItem: (orderId: string, itemId: string) => Promise<void>
   requestBill: () => Promise<void>
   confirmStillHere: () => void
   dismissAndAbandon: () => Promise<void>
@@ -106,12 +111,14 @@ export function useTableSession(
   const [showIdlePrompt, setShowIdlePrompt] = useState(false)
   const [stillHereNonce, setStillHereNonce] = useState(0)
   const [pendingCartItemIds, setPendingCartItemIds] = useState<Set<string>>(() => new Set())
+  const [cancellingRoundIds, setCancellingRoundIds] = useState<Set<string>>(() => new Set())
   const [isPlacingRound, setIsPlacingRound] = useState(false)
   const [error, setError] = useState<TableSessionErrorKind | null>(null)
 
   const hasLoadedOnceRef = useRef(false)
   const cartItemsRef = useRef<TableSessionCartItem[]>([])
   const pendingIdsRef = useRef<Set<string>>(new Set())
+  const cancellingRoundIdsRef = useRef<Set<string>>(new Set())
   const isPlacingRoundRef = useRef(false)
   const activeQrTokenRef = useRef(qrToken)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -158,6 +165,7 @@ export function useTableSession(
     hasLoadedOnceRef.current = false
     cartItemsRef.current = []
     pendingIdsRef.current.clear()
+    cancellingRoundIdsRef.current.clear()
     isPlacingRoundRef.current = false
     roundSubmissionId.current = crypto.randomUUID()
     // A load still in flight for the previous qrToken must not apply to the
@@ -168,6 +176,7 @@ export function useTableSession(
       if (cancelled) return
       setError(null)
       setPendingCartItemIds(new Set())
+      setCancellingRoundIds(new Set())
       setIsPlacingRound(false)
       setIsLoading(true)
       setHasLoadError(false)
@@ -338,6 +347,53 @@ export function useTableSession(
     }
   }, [port, qrToken, run])
 
+  const runGuestCancelMutation = useCallback(
+    async (orderId: string, mutation: () => Promise<void>) => {
+      if (!qrToken) return
+      if (cancellingRoundIdsRef.current.has(orderId)) return
+      setError(null)
+      const capturedToken = qrToken
+      cancellingRoundIdsRef.current.add(orderId)
+      setCancellingRoundIds(new Set(cancellingRoundIdsRef.current))
+      try {
+        await mutation()
+        await run()
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : ""
+        if (activeQrTokenRef.current === capturedToken) {
+          setError(
+            msg.includes("order_already_in_preparation")
+              ? "cancel_round_locked"
+              : "cancel_round"
+          )
+        }
+        await run()
+      } finally {
+        if (activeQrTokenRef.current === capturedToken) {
+          cancellingRoundIdsRef.current.delete(orderId)
+          setCancellingRoundIds(new Set(cancellingRoundIdsRef.current))
+        }
+      }
+    },
+    [qrToken, run]
+  )
+
+  const cancelRound = useCallback(
+    async (orderId: string) => {
+      if (!qrToken || !port.cancelRound) return
+      await runGuestCancelMutation(orderId, () => port.cancelRound!(qrToken, orderId))
+    },
+    [port, qrToken, runGuestCancelMutation]
+  )
+
+  const cancelRoundItem = useCallback(
+    async (orderId: string, itemId: string) => {
+      if (!qrToken || !port.cancelRoundItem) return
+      await runGuestCancelMutation(orderId, () => port.cancelRoundItem!(qrToken, orderId, itemId))
+    },
+    [port, qrToken, runGuestCancelMutation]
+  )
+
   const requestBill = useCallback(async () => {
     if (!qrToken) throw new Error("no qr token")
     await port.requestBill(qrToken)
@@ -364,12 +420,15 @@ export function useTableSession(
     hasStaleData,
     showIdlePrompt,
     pendingCartItemIds,
+    cancellingRoundIds,
     isPlacingRound,
     error,
     addItem,
     updateQuantity,
     removeItem,
     placeRound,
+    cancelRound,
+    cancelRoundItem,
     requestBill,
     confirmStillHere,
     dismissAndAbandon,

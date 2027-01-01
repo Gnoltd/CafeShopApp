@@ -22,9 +22,89 @@ export class D1KdsError extends D1DomainError {
 
 const VALID_ITEM_STATUSES: ReadonlySet<string> = new Set(["preparing", "ready", "served"])
 const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set(["cash", "qr", "stripe", "vnpay"])
+const MANAGER_OR_ADMIN_ROLES: ReadonlySet<string> = new Set(["manager", "admin"])
+const MIN_CANCEL_REASON_LENGTH = 3
+const MAX_CANCEL_REASON_LENGTH = 300
 // Cloudflare D1 caps bound SQL parameters at 100 per statement; chunk IN (...) lists safely below it.
 const D1_IN_CLAUSE_CHUNK_SIZE = 80
 const MAX_REVENUE_RANGE_MS = 93 * 24 * 60 * 60 * 1000
+
+export type PaymentAuditActor = {
+  actorUserId?: string | null
+  actorName?: string | null
+  actorRole?: string | null
+  amountReceived?: number | null
+}
+
+export type CancelOrderInput = {
+  actorUserId: string
+  actorName: string
+  actorRole: string
+  reason: string
+}
+
+function resolveAmountReceived(expectedTotal: number, rawAmount?: number | null): number {
+  if (rawAmount === undefined || rawAmount === null) {
+    return expectedTotal
+  }
+  if (typeof rawAmount !== "number" || !Number.isFinite(rawAmount) || !Number.isInteger(rawAmount)) {
+    throw new D1KdsError("invalid_amount_received", "Amount received must be a whole number.", 400)
+  }
+  if (rawAmount < expectedTotal) {
+    throw new D1KdsError(
+      "insufficient_amount_received",
+      "Amount received cannot be less than the order total.",
+      400
+    )
+  }
+  return rawAmount
+}
+
+function buildAuditInsertStatement(
+  db: D1Database,
+  params: {
+    orderId: string
+    tableId: string | null
+    action: "payment_confirmed" | "order_cancelled"
+    actorUserId?: string | null
+    actorName?: string | null
+    actorRole?: string | null
+    paymentMethod?: string | null
+    expectedAmount: number
+    amountReceived?: number | null
+    reason?: string | null
+    metadata?: Record<string, unknown> | null
+  }
+): D1PreparedStatement {
+  const actorName = params.actorName?.trim() || "Staff"
+  const actorRole = params.actorRole?.trim() || "staff"
+  const changeAmount =
+    params.amountReceived !== undefined && params.amountReceived !== null
+      ? Math.max(0, params.amountReceived - params.expectedAmount)
+      : null
+  return db
+    .prepare(
+      `INSERT INTO order_audit_logs
+         (id, order_id, table_id, action, actor_user_id, actor_name, actor_role,
+          payment_method, expected_amount, amount_received, change_amount, reason, metadata_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      crypto.randomUUID(),
+      params.orderId,
+      params.tableId,
+      params.action,
+      params.actorUserId ?? null,
+      actorName,
+      actorRole,
+      params.paymentMethod ?? null,
+      params.expectedAmount,
+      params.amountReceived ?? null,
+      changeAmount,
+      params.reason ?? null,
+      params.metadata ? JSON.stringify(params.metadata) : null
+    )
+}
 
 function chunkArray<T>(items: readonly T[], size = D1_IN_CLAUSE_CHUNK_SIZE): T[][] {
   const chunks: T[][] = []
@@ -45,6 +125,12 @@ type D1OrderQueryRow = {
   total: number
   created_at: string
   paid_at: string | null
+  paid_by?: string | null
+  paid_by_name?: string | null
+  amount_received?: number | null
+  cancelled_at?: string | null
+  cancelled_by_name?: string | null
+  cancel_reason?: string | null
 }
 
 type D1OrderItemQueryRow = {
@@ -139,6 +225,12 @@ async function hydrateOrders(db: D1Database, orderRows: D1OrderQueryRow[]): Prom
     paymentMethod: row.payment_method,
     createdAt: Date.parse(row.created_at),
     paidAt: row.paid_at ? Date.parse(row.paid_at) : undefined,
+    paidBy: row.paid_by ?? null,
+    paidByName: row.paid_by_name ?? null,
+    amountReceived: row.amount_received ?? null,
+    cancelledAt: row.cancelled_at ? Date.parse(row.cancelled_at) : undefined,
+    cancelledByName: row.cancelled_by_name ?? null,
+    cancelReason: row.cancel_reason ?? null,
     items: itemsByOrder.get(row.id) ?? [],
     total: row.total,
   }))
@@ -183,15 +275,28 @@ export async function confirmD1KitchenOrder(db: D1Database, orderId: string): Pr
   if (!id) {
     throw new D1KdsError("invalid_order_id", "Order ID is required.", 400)
   }
-  await db
+  const updated = await db
     .prepare(
       `UPDATE orders
        SET status = 'preparing',
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = ? AND status = 'paid'`
+       WHERE id = ? AND status = 'paid'
+       RETURNING id`
     )
     .bind(id)
-    .run()
+    .first<{ id: string }>()
+
+  if (updated) return
+
+  // If the order was cancelled by the guest milliseconds before staff tapped Confirm,
+  // reject explicitly so the KDS refreshes instead of silently pretending it started.
+  const existing = await db
+    .prepare("SELECT status FROM orders WHERE id = ?")
+    .bind(id)
+    .first<{ status: string }>()
+  if (existing?.status === "cancelled") {
+    throw new D1KdsError("order_already_cancelled", "Order was already cancelled.", 409)
+  }
 }
 
 /**
@@ -215,13 +320,50 @@ export async function getD1PaidOrders(
   const res = await db
     .prepare(
       `SELECT o.id, o.order_type, o.table_id, t.table_number, o.status,
-              o.payment_status, o.payment_method, o.total, o.created_at, o.paid_at
+              o.payment_status, o.payment_method, o.total, o.created_at, o.paid_at,
+              o.paid_by, o.paid_by_name, o.amount_received
        FROM orders o
        LEFT JOIN tables t ON t.id = o.table_id
        WHERE o.payment_status = 'paid'
+         AND o.status <> 'cancelled'
          AND COALESCE(o.paid_at, o.created_at) >= ?
          AND COALESCE(o.paid_at, o.created_at) < ?
        ORDER BY COALESCE(o.paid_at, o.created_at) DESC`
+    )
+    .bind(new Date(fromMs).toISOString(), new Date(toMs).toISOString())
+    .all<D1OrderQueryRow>()
+
+  return hydrateOrders(db, res.results ?? [])
+}
+
+/**
+ * Cancelled orders within [fromIso, toIso) for manager/admin fraud & loss audit on /admin/revenue.
+ */
+export async function getD1CancelledOrders(
+  db: D1Database,
+  fromIso: string,
+  toIso: string
+): Promise<KdsOrderRow[]> {
+  const fromMs = Date.parse(fromIso)
+  const toMs = Date.parse(toIso)
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs) {
+    throw new D1KdsError("invalid_range", "Valid from and to ISO timestamps are required.", 400)
+  }
+  if (toMs - fromMs > MAX_REVENUE_RANGE_MS) {
+    throw new D1KdsError("range_too_large", "Date range cannot exceed 93 days.", 400)
+  }
+
+  const res = await db
+    .prepare(
+      `SELECT o.id, o.order_type, o.table_id, t.table_number, o.status,
+              o.payment_status, o.payment_method, o.total, o.created_at, o.paid_at,
+              o.cancelled_at, o.cancelled_by_name, o.cancel_reason
+       FROM orders o
+       LEFT JOIN tables t ON t.id = o.table_id
+       WHERE o.status = 'cancelled'
+         AND COALESCE(o.cancelled_at, o.updated_at, o.created_at) >= ?
+         AND COALESCE(o.cancelled_at, o.updated_at, o.created_at) < ?
+       ORDER BY COALESCE(o.cancelled_at, o.updated_at, o.created_at) DESC`
     )
     .bind(new Date(fromMs).toISOString(), new Date(toMs).toISOString())
     .all<D1OrderQueryRow>()
@@ -255,37 +397,78 @@ export async function markD1OrderItemsServed(db: D1Database, orderIds: string[])
 export async function confirmD1TablePayment(
   db: D1Database,
   tableId: string,
-  method: RealPaymentMethod = "cash"
+  method: RealPaymentMethod = "cash",
+  audit: PaymentAuditActor = {}
 ): Promise<number> {
   if (!VALID_PAYMENT_METHODS.has(method)) {
     throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
   }
 
-  const res = await db
+  const pendingRes = await db
     .prepare(
-      `UPDATE orders
-       SET payment_method = ?,
-           payment_status = 'paid',
-           paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE table_id = ? AND payment_status = 'pending'`
+      `SELECT id, total
+       FROM orders
+       WHERE table_id = ? AND payment_status = 'pending' AND status <> 'cancelled'
+       ORDER BY created_at ASC`
     )
-    .bind(method, tableId)
-    .run()
+    .bind(tableId)
+    .all<{ id: string; total: number }>()
+  const pendingOrders = pendingRes.results ?? []
+  if (pendingOrders.length === 0) return 0
 
-  return res.meta?.changes ?? 0
+  const expectedTotal = pendingOrders.reduce((sum, row) => sum + row.total, 0)
+  const amountReceived = resolveAmountReceived(expectedTotal, audit.amountReceived)
+  const actorUserId = audit.actorUserId ?? null
+  const actorName = audit.actorName?.trim() || null
+
+  const statements: D1PreparedStatement[] = pendingOrders.map((row, idx) =>
+    db
+      .prepare(
+        `UPDATE orders
+         SET payment_method = ?,
+             payment_status = 'paid',
+             paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+             paid_by = ?,
+             paid_by_name = ?,
+             amount_received = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
+      )
+      .bind(method, actorUserId, actorName, idx === 0 ? amountReceived : row.total, row.id)
+  )
+
+  statements.push(
+    buildAuditInsertStatement(db, {
+      orderId: pendingOrders[0]!.id,
+      tableId,
+      action: "payment_confirmed",
+      actorUserId,
+      actorName,
+      actorRole: audit.actorRole,
+      paymentMethod: method,
+      expectedAmount: expectedTotal,
+      amountReceived,
+      metadata: {
+        scope: "table",
+        settledOrderIds: pendingOrders.map((o) => o.id),
+      },
+    })
+  )
+
+  await db.batch(statements)
+  return pendingOrders.length
 }
 
 /**
  * Per-order settlement for KDS ("Sẵn sàng" -> QR / Tiền mặt).
- * Marks ONLY the specified order as paid with the chosen method and stamps paid_at.
- * The existing trg_orders_complete_when_served_and_paid trigger auto-completes the order
- * and closes the table session / flips table to cleaning only once the last active order finishes.
+ * Marks ONLY the specified order as paid with the chosen method, stamps paid_at &
+ * payment audit fields (actor + amount_received), and appends an immutable audit log.
  */
 export async function confirmD1OrderPayment(
   db: D1Database,
   orderId: string,
-  method: RealPaymentMethod = "cash"
+  method: RealPaymentMethod = "cash",
+  audit: PaymentAuditActor = {}
 ): Promise<number> {
   if (!VALID_PAYMENT_METHODS.has(method)) {
     throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
@@ -295,32 +478,61 @@ export async function confirmD1OrderPayment(
     throw new D1KdsError("invalid_order_id", "Order ID is required.", 400)
   }
 
-  const res = await db
+  const order = await db
     .prepare(
-      `UPDATE orders
-       SET payment_method = ?,
-           payment_status = 'paid',
-           paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = ? AND payment_status = 'pending'`
+      `SELECT id, table_id, total
+       FROM orders
+       WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
     )
-    .bind(method, id)
-    .run()
+    .bind(id)
+    .first<{ id: string; table_id: string | null; total: number }>()
+  if (!order) return 0
 
-  return res.meta?.changes ?? 0
+  const amountReceived = resolveAmountReceived(order.total, audit.amountReceived)
+  const actorUserId = audit.actorUserId ?? null
+  const actorName = audit.actorName?.trim() || null
+
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE orders
+         SET payment_method = ?,
+             payment_status = 'paid',
+             paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+             paid_by = ?,
+             paid_by_name = ?,
+             amount_received = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
+      )
+      .bind(method, actorUserId, actorName, amountReceived, id),
+    buildAuditInsertStatement(db, {
+      orderId: order.id,
+      tableId: order.table_id,
+      action: "payment_confirmed",
+      actorUserId,
+      actorName,
+      actorRole: audit.actorRole,
+      paymentMethod: method,
+      expectedAmount: order.total,
+      amountReceived,
+      metadata: { scope: "order" },
+    }),
+  ])
+
+  return results[0]?.meta?.changes ?? 0
 }
 
 /**
  * Consolidates one or more unpaid orders from the same table into a single
- * primary order (earliest created_at) and marks it paid with the chosen method.
- * Moves all order_items and table_round_submissions onto the primary order,
- * sums subtotal/discount/tax/total, deletes empty secondary shells, and triggers
- * auto-completion + table session closing once no other active orders remain.
+ * primary order (earliest created_at) and marks it paid with the chosen method
+ * plus immutable payment audit logging (who confirmed, amount received, merged round IDs).
  */
 export async function confirmD1ConsolidatedOrderPayment(
   db: D1Database,
   orderIds: string[],
-  method: RealPaymentMethod = "cash"
+  method: RealPaymentMethod = "cash",
+  audit: PaymentAuditActor = {}
 ): Promise<{ primaryOrderId: string; mergedCount: number }> {
   if (!VALID_PAYMENT_METHODS.has(method)) {
     throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
@@ -332,7 +544,7 @@ export async function confirmD1ConsolidatedOrderPayment(
   }
 
   if (uniqueIds.length === 1) {
-    const updated = await confirmD1OrderPayment(db, uniqueIds[0]!, method)
+    const updated = await confirmD1OrderPayment(db, uniqueIds[0]!, method, audit)
     return { primaryOrderId: uniqueIds[0]!, mergedCount: updated }
   }
 
@@ -341,7 +553,7 @@ export async function confirmD1ConsolidatedOrderPayment(
     .prepare(
       `SELECT id, table_id, subtotal, discount_amount, tax_amount, total, created_at
        FROM orders
-       WHERE id IN (${placeholders}) AND payment_status = 'pending'
+       WHERE id IN (${placeholders}) AND payment_status = 'pending' AND status <> 'cancelled'
        ORDER BY created_at ASC, rowid ASC`
     )
     .bind(...uniqueIds)
@@ -376,6 +588,9 @@ export async function confirmD1ConsolidatedOrderPayment(
     const totalDiscount = rows.reduce((sum, r) => sum + r.discount_amount, 0)
     const totalTax = rows.reduce((sum, r) => sum + r.tax_amount, 0)
     const grandTotal = rows.reduce((sum, r) => sum + r.total, 0)
+    const amountReceived = resolveAmountReceived(grandTotal, audit.amountReceived)
+    const actorUserId = audit.actorUserId ?? null
+    const actorName = audit.actorName?.trim() || null
     const secondaryIds = secondaries.map((r) => r.id)
     const secPlaceholders = secondaryIds.map(() => "?").join(", ")
 
@@ -404,16 +619,34 @@ export async function confirmD1ConsolidatedOrderPayment(
            SET payment_method = ?,
                payment_status = 'paid',
                paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+               paid_by = ?,
+               paid_by_name = ?,
+               amount_received = ?,
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ? AND payment_status = 'pending'`
+           WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
         )
-        .bind(method, primary.id),
+        .bind(method, actorUserId, actorName, amountReceived, primary.id),
+      buildAuditInsertStatement(db, {
+        orderId: primary.id,
+        tableId: primary.table_id,
+        action: "payment_confirmed",
+        actorUserId,
+        actorName,
+        actorRole: audit.actorRole,
+        paymentMethod: method,
+        expectedAmount: grandTotal,
+        amountReceived,
+        metadata: {
+          scope: "consolidated",
+          mergedOrderIds: rows.map((r) => ({ id: r.id, total: r.total })),
+        },
+      }),
     ])
 
     return { primaryOrderId: primary.id, mergedCount: rows.length }
   }
 
-  const updated = await confirmD1OrderPayment(db, primary.id, method)
+  const updated = await confirmD1OrderPayment(db, primary.id, method, audit)
   return { primaryOrderId: primary.id, mergedCount: updated }
 }
 
@@ -438,18 +671,169 @@ export async function confirmD1ServedPayment(
     .run()
 }
 
-export async function confirmD1CashPayment(db: D1Database, orderId: string): Promise<void> {
-  await db
+export async function confirmD1CashPayment(
+  db: D1Database,
+  orderId: string,
+  audit: PaymentAuditActor = {}
+): Promise<void> {
+  const order = await db
     .prepare(
-      `UPDATE orders
-       SET status = 'paid',
-           payment_status = 'paid',
-           paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = ?`
+      `SELECT id, table_id, total
+       FROM orders
+       WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
     )
     .bind(orderId)
-    .run()
+    .first<{ id: string; table_id: string | null; total: number }>()
+  if (!order) return
+
+  const amountReceived = resolveAmountReceived(order.total, audit.amountReceived)
+  const actorUserId = audit.actorUserId ?? null
+  const actorName = audit.actorName?.trim() || null
+
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE orders
+         SET status = 'paid',
+             payment_status = 'paid',
+             paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+             paid_by = ?,
+             paid_by_name = ?,
+             amount_received = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
+      )
+      .bind(actorUserId, actorName, amountReceived, orderId),
+    buildAuditInsertStatement(db, {
+      orderId: order.id,
+      tableId: order.table_id,
+      action: "payment_confirmed",
+      actorUserId,
+      actorName,
+      actorRole: audit.actorRole,
+      paymentMethod: "cash",
+      expectedAmount: order.total,
+      amountReceived,
+      metadata: { scope: "legacy_cash" },
+    }),
+  ])
+}
+
+/**
+ * Cancels an unpaid order with strict anti-fraud guardrails:
+ * - Mandatory non-empty reason (3..300 chars).
+ * - Paid (`payment_status = 'paid'`) or `completed` orders are NEVER cancellable (`409`).
+ * - `served` (already handed to customer) unpaid orders require `manager` or `admin` (`403`).
+ * - Conditional atomic UPDATE prevents race conditions against simultaneous payment.
+ * - Appends an immutable `order_cancelled` record to `order_audit_logs`.
+ * - Trigger `trg_orders_table_cleaning_update` returns the table to `available` and closes
+ *   the active `table_session` once no other active orders remain on that table.
+ */
+export async function cancelD1Order(
+  db: D1Database,
+  orderId: string,
+  input: CancelOrderInput
+): Promise<{ orderId: string; priorStatus: RealOrderStatus }> {
+  const id = orderId.trim()
+  if (!id) {
+    throw new D1KdsError("invalid_order_id", "Order ID is required.", 400)
+  }
+
+  const reason = input.reason.trim()
+  if (reason.length < MIN_CANCEL_REASON_LENGTH || reason.length > MAX_CANCEL_REASON_LENGTH) {
+    throw new D1KdsError(
+      "cancel_reason_required",
+      "A cancellation reason (3–300 characters) is required.",
+      400
+    )
+  }
+
+  const order = await db
+    .prepare(
+      `SELECT id, table_id, table_session_id, status, payment_status, total
+       FROM orders
+       WHERE id = ?`
+    )
+    .bind(id)
+    .first<{
+      id: string
+      table_id: string | null
+      table_session_id: string | null
+      status: RealOrderStatus
+      payment_status: string
+      total: number
+    }>()
+
+  if (!order) {
+    throw new D1KdsError("order_not_found", "Order not found.", 404)
+  }
+  if (order.status === "cancelled") {
+    throw new D1KdsError("already_cancelled", "Order has already been cancelled.", 409)
+  }
+  if (order.payment_status === "paid" || order.status === "completed") {
+    throw new D1KdsError(
+      "cannot_cancel_paid_order",
+      "Paid or completed orders cannot be cancelled.",
+      409
+    )
+  }
+  if (order.status === "served" && !MANAGER_OR_ADMIN_ROLES.has(input.actorRole)) {
+    throw new D1KdsError(
+      "manager_required_for_served_cancel",
+      "Only a manager or admin can cancel an order after it has been served.",
+      403
+    )
+  }
+
+  const updated = await db
+    .prepare(
+      `UPDATE orders
+       SET status = 'cancelled',
+           payment_status = 'failed',
+           cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+           cancelled_by = ?,
+           cancelled_by_name = ?,
+           cancel_reason = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?
+         AND payment_status <> 'paid'
+         AND status NOT IN ('completed', 'cancelled')
+       RETURNING id`
+    )
+    .bind(input.actorUserId, input.actorName.trim() || "Staff", reason, id)
+    .first<{ id: string }>()
+
+  if (!updated) {
+    throw new D1KdsError(
+      "cannot_cancel_paid_order",
+      "Order state changed before cancellation could complete.",
+      409
+    )
+  }
+
+  const followUps: D1PreparedStatement[] = [
+    buildAuditInsertStatement(db, {
+      orderId: order.id,
+      tableId: order.table_id,
+      action: "order_cancelled",
+      actorUserId: input.actorUserId,
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      expectedAmount: order.total,
+      reason,
+      metadata: { priorStatus: order.status },
+    }),
+  ]
+  if (order.table_session_id) {
+    followUps.push(
+      db
+        .prepare("UPDATE table_sessions SET payment_pending = 0 WHERE id = ? AND status = 'active'")
+        .bind(order.table_session_id)
+    )
+  }
+  await db.batch(followUps)
+
+  return { orderId: order.id, priorStatus: order.status }
 }
 
 export async function recallD1LastCompletedOrder(db: D1Database): Promise<void> {

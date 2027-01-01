@@ -19,6 +19,8 @@ import {
   D1TableSessionError,
   abandonD1TableSession,
   addD1CartItem,
+  cancelD1GuestOrderItem,
+  cancelD1GuestRound,
   checkoutD1TableSessionCash,
   getD1TableByQrToken,
   getD1TableSession,
@@ -30,12 +32,14 @@ import {
 import {
   D1KdsError,
   advanceD1OrderItemStatus,
+  cancelD1Order,
   confirmD1ConsolidatedOrderPayment,
   confirmD1KitchenOrder,
   confirmD1OrderPayment,
   confirmD1TablePayment,
   createD1Table,
   getD1ActiveSessionTableIds,
+  getD1CancelledOrders,
   getD1KitchenOrders,
   getD1PaidOrders,
   getD1TablesWithQrTokens,
@@ -43,6 +47,7 @@ import {
   recallD1LastCompletedOrder,
   regenerateD1TableQrToken,
 } from "./kds-tables-d1"
+import { createD1StaffMember } from "./auth"
 import { NOTHING_TO_RECALL_ERROR } from "@/lib/supabase/order-kds"
 
 describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers)", () => {
@@ -218,19 +223,30 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     const bill = await checkoutD1TableSessionCash(db, table1.qrToken!)
     expect(bill.chargeTotal).toBe(66000)
 
-    // Staff confirms cash payment -> triggers complete order, close session, flip table to cleaning.
+    // Staff confirms cash payment -> triggers complete order, close session, and return table to available.
     const settled = await confirmD1TablePayment(db, table1.id, "cash")
     expect(settled).toBe(1)
 
-    // KDS ticket cleared, table session closed, table status = cleaning.
+    // KDS ticket cleared, table session closed, table status = available (ready for next guest immediately).
     expect(await getD1KitchenOrders(db)).toHaveLength(0)
     expect(await getD1ActiveSessionTableIds(db)).not.toContain(table1.id)
     const updatedTable = await getD1TableByQrToken(db, table1.qrToken!)
-    expect(updatedTable?.status).toBe("cleaning")
+    expect(updatedTable?.status).toBe("available")
 
-    // Adding a cart item on a cleaning table is rejected with 409 table_is_cleaning.
+    // Next guest scanning the same settled table can immediately start a fresh session and add items.
+    const nextGuestCartItemId = await addD1CartItem(db, table1.qrToken!, {
+      menuItemId: blackCoffee.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    expect(nextGuestCartItemId).toBeTruthy()
+    expect((await getD1TableByQrToken(db, table1.qrToken!))?.status).toBe("occupied")
+    await removeD1CartItem(db, table1.qrToken!, nextGuestCartItemId)
+    expect(await abandonD1TableSession(db, table1.qrToken!)).toBe(true)
+
+    // Adding an invalid cart quantity still raises D1TableSessionError.
     await expect(
-      addD1CartItem(db, table1.qrToken!, { menuItemId: blackCoffee.id, modifierIds: [], quantity: 1 })
+      addD1CartItem(db, table1.qrToken!, { menuItemId: blackCoffee.id, modifierIds: [], quantity: 0 })
     ).rejects.toBeInstanceOf(D1TableSessionError)
 
     // Recall fails with NOTHING_TO_RECALL_ERROR when no recent pickup order exists.
@@ -338,7 +354,7 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
 
     expect(await getD1KitchenOrders(db)).toHaveLength(0)
     expect(await getD1ActiveSessionTableIds(db)).not.toContain(table.id)
-    expect((await getD1TableByQrToken(db, table.qrToken!))?.status).toBe("cleaning")
+    expect((await getD1TableByQrToken(db, table.qrToken!))?.status).toBe("available")
 
     // Revenue query returns both paid orders with distinct methods (qr vs cash) and paidAt populated.
     const fromIso = new Date(Date.now() - 60_000).toISOString()
@@ -447,8 +463,8 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     const merged = await confirmD1ConsolidatedOrderPayment(db, [round2.orderId, round1.orderId], "qr")
     expect(merged).toEqual({ primaryOrderId: round1.orderId, mergedCount: 2 })
 
-    // Table 2 session is closed and table flips to cleaning, while Table 3 stays active.
-    expect((await getD1TableByQrToken(db, table2.qrToken!))?.status).toBe("cleaning")
+    // Table 2 session is closed and table returns to available, while Table 3 stays active.
+    expect((await getD1TableByQrToken(db, table2.qrToken!))?.status).toBe("available")
     expect(await getD1ActiveSessionTableIds(db)).not.toContain(table2.id)
     expect(await getD1ActiveSessionTableIds(db)).toContain(table3.id)
 
@@ -545,5 +561,260 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     }
     const allKds = await getD1KitchenOrders(db)
     expect(allKds.length).toBeGreaterThanOrEqual(105)
+  })
+
+  it("unlocks legacy cleaning tables, records full payment audit trail, and enforces anti-fraud order cancellation rules", async () => {
+    const catalog = await getD1PublicMenuData(db)
+    const blackCoffee = catalog.items.find((i) => i.nameEn === "Black Coffee")!
+    const tables = await getD1TablesWithQrTokens(db)
+    const table1 = tables[0]!
+    const table2 = tables[1]!
+
+    const staff = await createD1StaffMember(db, {
+      fullName: "Lan Thu Ngân",
+      email: "lan.staff@phadincafe.vn",
+      role: "staff",
+    })
+    const manager = await createD1StaffMember(db, {
+      fullName: "Minh Quản Lý",
+      email: "minh.manager@phadincafe.vn",
+      role: "manager",
+    })
+
+    // 1. Legacy table manually stuck in `cleaning` must STILL allow next guest to order cleanly.
+    await db.prepare("UPDATE tables SET status = 'cleaning' WHERE id = ?").bind(table1.id).run()
+    await addD1CartItem(db, table1.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 2,
+    })
+    const round1 = await placeD1TableRound(db, table1.qrToken!, crypto.randomUUID()) // 50,000
+    expect((await getD1TableByQrToken(db, table1.qrToken!))?.status).toBe("occupied")
+    await markD1OrderItemsServed(db, [round1.orderId])
+
+    // 2. Payment audit trail: reject insufficient cash (< 50,000), accept 100,000 and log change 50,000 + actor!
+    await expect(
+      confirmD1ConsolidatedOrderPayment(db, [round1.orderId], "cash", {
+        actorUserId: staff.userId,
+        actorName: "Lan Thu Ngân",
+        actorRole: "staff",
+        amountReceived: 40000,
+      })
+    ).rejects.toMatchObject({ code: "insufficient_amount_received", status: 400 })
+
+    await confirmD1ConsolidatedOrderPayment(db, [round1.orderId], "cash", {
+      actorUserId: staff.userId,
+      actorName: "Lan Thu Ngân",
+      actorRole: "staff",
+      amountReceived: 100000,
+    })
+
+    // Table returns immediately to `available` and revenue query exposes cashier + amountReceived!
+    expect((await getD1TableByQrToken(db, table1.qrToken!))?.status).toBe("available")
+    const fromIso = new Date(Date.now() - 60_000).toISOString()
+    const toIso = new Date(Date.now() + 60_000).toISOString()
+    const paidOrders = await getD1PaidOrders(db, fromIso, toIso)
+    expect(paidOrders).toHaveLength(1)
+    expect(paidOrders[0]).toMatchObject({
+      id: round1.orderId,
+      paidBy: staff.userId,
+      paidByName: "Lan Thu Ngân",
+      amountReceived: 100000,
+      total: 50000,
+    })
+
+    const auditPayRow = await db
+      .prepare("SELECT * FROM order_audit_logs WHERE order_id = ? AND action = 'payment_confirmed'")
+      .bind(round1.orderId)
+      .first<{
+        actor_user_id: string
+        actor_name: string
+        actor_role: string
+        payment_method: string
+        expected_amount: number
+        amount_received: number
+        change_amount: number
+      }>()
+    expect(auditPayRow).toMatchObject({
+      actor_user_id: staff.userId,
+      actor_name: "Lan Thu Ngân",
+      actor_role: "staff",
+      payment_method: "cash",
+      expected_amount: 50000,
+      amount_received: 100000,
+      change_amount: 50000,
+    })
+
+    // 3. Anti-fraud cancellation guardrails:
+    // 3a. Paid/completed order CANNOT be cancelled even by manager!
+    await expect(
+      cancelD1Order(db, round1.orderId, {
+        actorUserId: manager.userId,
+        actorName: "Minh Quản Lý",
+        actorRole: "admin",
+        reason: "Thử hủy đơn đã thu tiền",
+      })
+    ).rejects.toMatchObject({ code: "cannot_cancel_paid_order", status: 409 })
+
+    // 3b. Staff can cancel an unserved unpaid order with a valid reason (and empty reason fails with 400).
+    await addD1CartItem(db, table2.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    const unservedOrder = await placeD1TableRound(db, table2.qrToken!, crypto.randomUUID())
+
+    await expect(
+      cancelD1Order(db, unservedOrder.orderId, {
+        actorUserId: staff.userId,
+        actorName: "Lan Thu Ngân",
+        actorRole: "staff",
+        reason: "  ",
+      })
+    ).rejects.toMatchObject({ code: "cancel_reason_required", status: 400 })
+
+    const cancelled1 = await cancelD1Order(db, unservedOrder.orderId, {
+      actorUserId: staff.userId,
+      actorName: "Lan Thu Ngân",
+      actorRole: "staff",
+      reason: "Khách đặt nhầm món",
+    })
+    expect(cancelled1).toEqual({ orderId: unservedOrder.orderId, priorStatus: "paid" })
+
+    // Table 2 immediately returns to `available` and session closes; double cancel returns 409!
+    expect((await getD1TableByQrToken(db, table2.qrToken!))?.status).toBe("available")
+    expect(await getD1ActiveSessionTableIds(db)).not.toContain(table2.id)
+    await expect(
+      cancelD1Order(db, unservedOrder.orderId, {
+        actorUserId: staff.userId,
+        actorName: "Lan Thu Ngân",
+        actorRole: "staff",
+        reason: "Hủy lần 2",
+      })
+    ).rejects.toMatchObject({ code: "already_cancelled", status: 409 })
+
+    // 3c. Served-unpaid order: staff is BLOCKED (403), manager is ALLOWED, and excluded from guest unpaidTotal!
+    await addD1CartItem(db, table2.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    const servedOrderA = await placeD1TableRound(db, table2.qrToken!, crypto.randomUUID())
+    await addD1CartItem(db, table2.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    const servedOrderB = await placeD1TableRound(db, table2.qrToken!, crypto.randomUUID())
+    await markD1OrderItemsServed(db, [servedOrderA.orderId, servedOrderB.orderId])
+
+    await expect(
+      cancelD1Order(db, servedOrderA.orderId, {
+        actorUserId: staff.userId,
+        actorName: "Lan Thu Ngân",
+        actorRole: "staff",
+        reason: "Khách bỏ về",
+      })
+    ).rejects.toMatchObject({ code: "manager_required_for_served_cancel", status: 403 })
+
+    await cancelD1Order(db, servedOrderA.orderId, {
+      actorUserId: manager.userId,
+      actorName: "Minh Quản Lý",
+      actorRole: "manager",
+      reason: "Đổ ly khi mang ra bàn",
+    })
+
+    // Remaining unpaidTotal and checkout only count servedOrderB (25,000), NOT cancelled servedOrderA!
+    const liveSession = await getD1TableSession(db, table2.qrToken!)
+    expect(liveSession.unpaidTotal).toBe(25000)
+    const bill = await checkoutD1TableSessionCash(db, table2.qrToken!)
+    expect(bill.chargeTotal).toBe(25000)
+    expect(bill.orderIds).toEqual([servedOrderB.orderId])
+
+    // Cancelled orders appear in /admin/revenue audit view with actor & reason.
+    const cancelledOrders = await getD1CancelledOrders(db, fromIso, toIso)
+    expect(cancelledOrders).toHaveLength(2)
+    expect(cancelledOrders.map((o) => o.cancelReason).sort()).toEqual([
+      "Khách đặt nhầm món",
+      "Đổ ly khi mang ra bàn",
+    ])
+  })
+
+  it("allows guests to cancel individual items or a full round ONLY before counter confirms, and guards race conditions", async () => {
+    const catalog = await getD1PublicMenuData(db)
+    const blackCoffee = catalog.items.find((i) => i.nameEn === "Black Coffee")!
+    const milkCoffee = catalog.items.find((i) => i.nameEn === "Milk Coffee")!
+    const tables = await getD1TablesWithQrTokens(db)
+    const table = tables[3]!
+
+    // Guest places a 2-item round (Black Coffee M = 25,000 + Milk Coffee M = 29,000 = 54,000).
+    await addD1CartItem(db, table.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    await addD1CartItem(db, table.qrToken!, {
+      menuItemId: milkCoffee.id,
+      sizeId: milkCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    const round = await placeD1TableRound(db, table.qrToken!, crypto.randomUUID())
+    expect(round.total).toBe(54000)
+
+    let session = await getD1TableSession(db, table.qrToken!)
+    expect(session.rounds).toHaveLength(1)
+    expect(session.rounds[0]!.items).toHaveLength(2)
+    const milkItem = session.rounds[0]!.items.find((i) => i.nameEn === "Milk Coffee")!
+    const blackItem = session.rounds[0]!.items.find((i) => i.nameEn === "Black Coffee")!
+    expect(milkItem.id).toBeTruthy()
+    expect(blackItem.id).toBeTruthy()
+
+    // 1. Cancel ONLY Milk Coffee while still unconfirmed (`paid`) -> order stays open with recalculated total 25,000!
+    const itemRes = await cancelD1GuestOrderItem(db, table.qrToken!, round.orderId, milkItem.id!)
+    expect(itemRes).toEqual({ orderId: round.orderId, cancelledRound: false, remainingTotal: 25000 })
+
+    session = await getD1TableSession(db, table.qrToken!)
+    expect(session.unpaidTotal).toBe(25000)
+    expect(session.rounds[0]!.items).toHaveLength(1)
+    expect(session.rounds[0]!.total).toBe(25000)
+
+    // 2. Cancel the LAST remaining item (Black Coffee) -> auto-cancels the whole round, logs guest audit, unlocks table!
+    const lastRes = await cancelD1GuestOrderItem(db, table.qrToken!, round.orderId, blackItem.id!)
+    expect(lastRes).toEqual({ orderId: round.orderId, cancelledRound: true, remainingTotal: 0 })
+    expect((await getD1TableByQrToken(db, table.qrToken!))?.status).toBe("available")
+    expect(await getD1ActiveSessionTableIds(db)).not.toContain(table.id)
+
+    // 3. Race guard: if staff clicks Confirm on that just-cancelled order, server rejects with 409 order_already_cancelled!
+    await expect(confirmD1KitchenOrder(db, round.orderId)).rejects.toMatchObject({
+      code: "order_already_cancelled",
+      status: 409,
+    })
+
+    // 4. Once counter confirms a new round (`paid` -> `preparing`), guest CANNOT cancel either item or round (`409`)!
+    await addD1CartItem(db, table.qrToken!, {
+      menuItemId: blackCoffee.id,
+      sizeId: blackCoffee.sizes[0]!.id,
+      modifierIds: [],
+      quantity: 1,
+    })
+    const round2 = await placeD1TableRound(db, table.qrToken!, crypto.randomUUID())
+    const session2 = await getD1TableSession(db, table.qrToken!)
+    const item2Id = session2.rounds[0]!.items[0]!.id!
+
+    await confirmD1KitchenOrder(db, round2.orderId)
+
+    await expect(
+      cancelD1GuestOrderItem(db, table.qrToken!, round2.orderId, item2Id)
+    ).rejects.toMatchObject({ code: "order_already_in_preparation", status: 409 })
+
+    await expect(
+      cancelD1GuestRound(db, table.qrToken!, round2.orderId)
+    ).rejects.toMatchObject({ code: "order_already_in_preparation", status: 409 })
   })
 })

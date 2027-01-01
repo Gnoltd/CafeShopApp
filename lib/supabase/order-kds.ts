@@ -32,6 +32,12 @@ export type KdsOrderRow = {
   paymentMethod: RealPaymentMethod | null
   createdAt: number
   paidAt?: number
+  paidBy?: string | null
+  paidByName?: string | null
+  amountReceived?: number | null
+  cancelledAt?: number
+  cancelledByName?: string | null
+  cancelReason?: string | null
   items: KdsOrderItemRow[]
   total: number
 }
@@ -216,6 +222,11 @@ export interface KdsPreparationPort {
    * clear error when it is missing.
    */
   confirmOrder?: (orderId: string) => Promise<void>
+  /**
+   * Cancels an unpaid order with a mandatory reason and staff audit trail.
+   * Served-unpaid orders require `manager` or `admin`; paid/completed orders cannot be cancelled.
+   */
+  cancelOrder?: (orderId: string, reason: string) => Promise<void>
   subscribe?: (handlers: {
     onChange: () => void
     onConnectionChange?: (connected: boolean) => void
@@ -258,6 +269,10 @@ export async function getPaidOrders(supabase: SupabaseClient, fromIso: string, t
 /** Port for the admin revenue report (/admin/revenue). */
 export interface RevenuePort {
   getPaidOrders: (fromIso: string, toIso: string) => Promise<KdsOrderRow[]>
+  getRevenueSnapshot?: (
+    fromIso: string,
+    toIso: string
+  ) => Promise<{ orders: KdsOrderRow[]; cancelledOrders: KdsOrderRow[] }>
 }
 
 export function createSupabaseRevenueAdapter(supabase: SupabaseClient): RevenuePort {
@@ -272,10 +287,10 @@ export type SettleableOrder = Pick<KdsOrderRow, "id" | "orderType" | "status" | 
  */
 export interface TableSettlementPort {
   serveOrders: (orderIds: string[]) => Promise<void>
-  settleTable: (tableId: string, method?: RealPaymentMethod) => Promise<number>
-  settleOrder: (order: SettleableOrder, method?: RealPaymentMethod) => Promise<void>
+  settleTable: (tableId: string, method?: RealPaymentMethod, amountReceived?: number) => Promise<number>
+  settleOrder: (order: SettleableOrder, method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
   /** Consolidates & settles multiple served unpaid orders from the same table into one paid order. */
-  settleOrders?: (orders: SettleableOrder[], method?: RealPaymentMethod) => Promise<void>
+  settleOrders?: (orders: SettleableOrder[], method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
 }
 
 /**
