@@ -93,6 +93,8 @@ export function KitchenBoard({
       await onCancelOrder(cancelTarget.id, trimmed)
       setCancelTarget(null)
       setCancelReason("")
+    } catch {
+      // The parent already surfaced the mapped error; keep the dialog open so staff can retry.
     } finally {
       setIsCancelling(false)
     }

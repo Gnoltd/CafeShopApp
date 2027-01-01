@@ -25,6 +25,8 @@ export default defineConfig({
           environment: "jsdom",
           include: ["{app,components,hooks,lib}/**/*.component.test.tsx"],
           setupFiles: ["./vitest.setup.ts"],
+          // Node 25+ ships a global localStorage that shadows jsdom's and is undefined without --localstorage-file.
+          execArgv: ["--no-experimental-webstorage"],
         },
       },
     ],

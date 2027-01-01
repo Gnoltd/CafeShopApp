@@ -236,7 +236,10 @@ export function useTableSession(
   // an abandoned draft alive by restarting its idle timer.
   const cartFingerprint = cartItems.map((i) => `${i.id}:${i.quantity}`).join(",")
 
-  // Idle-draft timeout: only while the session has no placed rounds
+  // Rounds the guests cancelled themselves don't keep the Table busy (server abandon agrees).
+  const openRoundCount = rounds.filter((r) => r.status !== "cancelled" && r.status !== "completed").length
+
+  // Idle-draft timeout: only while the session has no open rounds
   // yet. Re-arms on any cart/round change -- one shared session, so
   // the clock tracks the session's liveness, not any one device's.
   useEffect(() => {
@@ -244,7 +247,7 @@ export function useTableSession(
     clearTimeout(promptTimer.current)
     queueMicrotask(() => setShowIdlePrompt(false))
 
-    if (!hasSession || rounds.length > 0) return
+    if (!hasSession || openRoundCount > 0) return
 
     idleTimer.current = setTimeout(() => {
       setShowIdlePrompt(true)
@@ -257,7 +260,7 @@ export function useTableSession(
       clearTimeout(idleTimer.current)
       clearTimeout(promptTimer.current)
     }
-  }, [hasSession, rounds.length, cartFingerprint, stillHereNonce, dismissAndAbandon])
+  }, [hasSession, openRoundCount, cartFingerprint, stillHereNonce, dismissAndAbandon])
 
   const addItem = useCallback(
     async (input: AddCartItemInput) => {
@@ -404,7 +407,7 @@ export function useTableSession(
     clearTimeout(promptTimer.current)
     setShowIdlePrompt(false)
     // Bumping stillHereNonce re-runs the idle-timer effect even when
-    // hasSession/rounds.length/cartFingerprint haven't changed, so a guest
+    // hasSession/openRoundCount/cartFingerprint haven't changed, so a guest
     // who confirms "still here" and then leaves still gets re-armed.
     setStillHereNonce((n) => n + 1)
   }, [])

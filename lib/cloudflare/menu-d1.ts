@@ -367,6 +367,22 @@ export async function updateD1MenuItem(db: D1Database, id: string, input: MenuIt
 }
 
 export async function deleteD1MenuItem(db: D1Database, id: string): Promise<void> {
+  // order_items / table_cart_items reference menu_items without ON DELETE: refuse with a clear 409.
+  const inUse = await db
+    .prepare(
+      `SELECT 1 AS used FROM order_items WHERE menu_item_id = ?
+       UNION ALL SELECT 1 FROM table_cart_items WHERE menu_item_id = ?
+       LIMIT 1`
+    )
+    .bind(id, id)
+    .first<{ used: number }>()
+  if (inUse) {
+    throw new D1MenuError(
+      "menu_item_in_use",
+      "This item has been ordered or is in a guest cart. Mark it unavailable instead of deleting it.",
+      409
+    )
+  }
   await db.prepare("DELETE FROM menu_items WHERE id = ?").bind(id).run()
 }
 
@@ -508,7 +524,15 @@ export async function updateD1ModifierGroup(
         .prepare(`SELECT modifier_id FROM order_item_modifiers WHERE modifier_id IN (${placeholders}) LIMIT 1`)
         .bind(...removedIds)
         .first<{ modifier_id: string }>()
-      if (inUse) {
+      // Draft Cart lines keep modifier ids as JSON (no FK): removing one would make that Table's next Round fail.
+      const inDraftCart = await db
+        .prepare(
+          `SELECT ci.id FROM table_cart_items ci, json_each(ci.modifier_ids_json) j
+           WHERE j.value IN (${placeholders}) LIMIT 1`
+        )
+        .bind(...removedIds)
+        .first<{ id: string }>()
+      if (inUse || inDraftCart) {
         throw new D1MenuError(
           "modifier_in_use",
           "Cannot remove an option that is already referenced by existing orders.",
@@ -614,17 +638,56 @@ export async function setD1ItemSizes(
   itemId: string,
   sizes: MenuItemSizeInput[]
 ): Promise<void> {
-  const statements: D1PreparedStatement[] = [
-    db.prepare("DELETE FROM menu_item_sizes WHERE menu_item_id = ?").bind(itemId),
-    ...sizes.map((size, index) =>
-      db
-        .prepare(
-          "INSERT INTO menu_item_sizes (id, menu_item_id, name, price_delta, sort_order) VALUES (?, ?, ?, ?, ?)"
-        )
-        .bind(crypto.randomUUID(), itemId, size.name.trim(), Math.round(size.priceDelta), index)
-    ),
-  ]
-  await db.batch(statements)
+  // Sizes are matched by name (UNIQUE per item) and updated in place: ordered / in-cart lines
+  // reference size ids, so delete-and-recreate would break on every re-save.
+  const existingRes = await db
+    .prepare("SELECT id, name FROM menu_item_sizes WHERE menu_item_id = ?")
+    .bind(itemId)
+    .all<{ id: string; name: string }>()
+  const existingByName = new Map((existingRes.results ?? []).map((row) => [row.name, row.id]))
+  const keptNames = new Set(sizes.map((size) => size.name.trim()))
+  const removedIds = [...existingByName].filter(([name]) => !keptNames.has(name)).map(([, id]) => id)
+
+  const statements: D1PreparedStatement[] = []
+  if (removedIds.length > 0) {
+    const placeholders = removedIds.map(() => "?").join(", ")
+    const inUse = await db
+      .prepare(
+        `SELECT 1 AS used FROM order_items WHERE size_id IN (${placeholders})
+         UNION ALL SELECT 1 FROM table_cart_items WHERE size_id IN (${placeholders})
+         LIMIT 1`
+      )
+      .bind(...removedIds, ...removedIds)
+      .first<{ used: number }>()
+    if (inUse) {
+      throw new D1MenuError(
+        "size_in_use",
+        "Cannot remove a size that has been ordered or is in a guest cart.",
+        409
+      )
+    }
+    statements.push(
+      db.prepare(`DELETE FROM menu_item_sizes WHERE id IN (${placeholders})`).bind(...removedIds)
+    )
+  }
+
+  sizes.forEach((size, index) => {
+    const name = size.name.trim()
+    const priceDelta = Math.round(size.priceDelta)
+    const existingId = existingByName.get(name)
+    statements.push(
+      existingId
+        ? db
+            .prepare("UPDATE menu_item_sizes SET price_delta = ?, sort_order = ? WHERE id = ?")
+            .bind(priceDelta, index, existingId)
+        : db
+            .prepare(
+              "INSERT INTO menu_item_sizes (id, menu_item_id, name, price_delta, sort_order) VALUES (?, ?, ?, ?, ?)"
+            )
+            .bind(crypto.randomUUID(), itemId, name, priceDelta, index)
+    )
+  })
+  if (statements.length > 0) await db.batch(statements)
 }
 
 export async function getD1ShopSettings(db: D1Database): Promise<ShopSettings> {

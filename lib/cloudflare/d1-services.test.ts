@@ -48,7 +48,6 @@ import {
   regenerateD1TableQrToken,
 } from "./kds-tables-d1"
 import { createD1StaffMember } from "./auth"
-import { NOTHING_TO_RECALL_ERROR } from "@/lib/supabase/order-kds"
 
 describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers)", () => {
   let db: D1Database
@@ -249,11 +248,13 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
       addD1CartItem(db, table1.qrToken!, { menuItemId: blackCoffee.id, modifierIds: [], quantity: 0 })
     ).rejects.toBeInstanceOf(D1TableSessionError)
 
-    // Recall fails with NOTHING_TO_RECALL_ERROR when no recent pickup order exists.
-    await expect(recallD1LastCompletedOrder(db)).rejects.toMatchObject({
-      code: NOTHING_TO_RECALL_ERROR,
-      status: 404,
-    })
+    // Recall brings the just-settled dine-in Round back to "ready" (its Table has no new session),
+    // and handing it over again completes it.
+    await recallD1LastCompletedOrder(db)
+    const recalled = await getD1KitchenOrders(db)
+    expect(recalled.map((o) => o.status)).toEqual(["ready"])
+    await markD1OrderItemsServed(db, recalled.map((o) => o.id))
+    expect(await getD1KitchenOrders(db)).toEqual([])
 
     // Staff table CRUD & QR rotation.
     const createdTable = await createD1Table(db, {

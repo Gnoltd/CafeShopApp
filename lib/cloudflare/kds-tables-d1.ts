@@ -434,7 +434,8 @@ export async function confirmD1TablePayment(
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
       )
-      .bind(method, actorUserId, actorName, idx === 0 ? amountReceived : row.total, row.id)
+      // Each Round records its own total; the first also carries the change, so the rows sum to the cash handed over.
+      .bind(method, actorUserId, actorName, idx === 0 ? row.total + amountReceived - expectedTotal : row.total, row.id)
   )
 
   statements.push(
@@ -608,6 +609,14 @@ export async function confirmD1ConsolidatedOrderPayment(
                discount_amount = ?,
                tax_amount = ?,
                total = ?,
+               -- Moved items keep their own status; re-derive the ticket status like
+               -- trg_order_items_sync_order_status so unmade drinks stay on the KDS.
+               status = CASE
+                 WHEN status NOT IN ('preparing', 'ready', 'served') THEN status
+                 WHEN NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = orders.id AND status <> 'served') THEN 'served'
+                 WHEN EXISTS (SELECT 1 FROM order_items WHERE order_id = orders.id AND status = 'preparing') THEN 'preparing'
+                 ELSE 'ready'
+               END,
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            WHERE id = ?`
         )
@@ -840,21 +849,32 @@ export async function recallD1LastCompletedOrder(db: D1Database): Promise<void> 
   const cutoffIso = new Date(Date.now() - 15 * 60 * 1000).toISOString()
   const candidate = await db
     .prepare(
-      `SELECT id
+      `SELECT id, table_id
        FROM orders
        WHERE status = 'completed'
          AND payment_status = 'paid'
-         AND order_type = 'pickup'
          AND completed_at IS NOT NULL
          AND completed_at > ?
        ORDER BY completed_at DESC
        LIMIT 1`
     )
     .bind(cutoffIso)
-    .first<{ id: string }>()
+    .first<{ id: string; table_id: string | null }>()
 
   if (!candidate) {
     throw new D1KdsError(NOTHING_TO_RECALL_ERROR, NOTHING_TO_RECALL_ERROR, 404)
+  }
+
+  // A dine-in ticket's completion closed its Table Session. If new guests already opened a
+  // session at that Table, handing the recalled ticket over again would close theirs too.
+  if (candidate.table_id) {
+    const reoccupied = await db
+      .prepare("SELECT id FROM table_sessions WHERE table_id = ? AND status = 'active' LIMIT 1")
+      .bind(candidate.table_id)
+      .first<{ id: string }>()
+    if (reoccupied) {
+      throw new D1KdsError("recall_table_reoccupied", "The Table already has new guests; recall is blocked.", 409)
+    }
   }
 
   await db.batch([

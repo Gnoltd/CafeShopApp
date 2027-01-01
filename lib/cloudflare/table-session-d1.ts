@@ -820,8 +820,12 @@ export async function abandonD1TableSession(db: D1Database, qrToken: string): Pr
 
   if (!session) return false
 
+  // Only an open Round blocks leaving; a session left holding just cancelled Rounds (guest
+  // cancelled, then emptied the Draft Cart) must still be abandonable or the Table stays occupied.
   const existingOrder = await db
-    .prepare("SELECT id FROM orders WHERE table_session_id = ? LIMIT 1")
+    .prepare(
+      "SELECT id FROM orders WHERE table_session_id = ? AND status NOT IN ('completed', 'cancelled') LIMIT 1"
+    )
     .bind(session.id)
     .first<{ id: string }>()
   if (existingOrder) return false
