@@ -2,13 +2,11 @@ import { describe, expect, it, vi } from "vitest"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import {
   confirmTablePayment,
-  confirmServedPayment,
   advanceOrderItemStatus,
   markOrderItemsServed,
   recallLastCompletedOrder,
   getKitchenOrders,
   getPendingPaymentOrders,
-  confirmCashPayment,
   createSupabaseKdsPreparationAdapter,
   createSupabaseTableSettlementAdapter,
 } from "./order-kds"
@@ -22,17 +20,6 @@ describe("getKitchenOrders", () => {
 
     await getKitchenOrders(supabase)
     expect(inSpy).toHaveBeenCalledWith("status", ["paid", "preparing", "ready", "served"])
-  })
-})
-
-describe("confirmCashPayment", () => {
-  it("updates both status and payment_status to paid", async () => {
-    const eqSpy = vi.fn(() => Promise.resolve({ error: null }))
-    const updateSpy = vi.fn(() => ({ eq: eqSpy }))
-    const supabase = { from: () => ({ update: updateSpy }) } as unknown as SupabaseClient
-
-    await confirmCashPayment(supabase, "ord-1")
-    expect(updateSpy).toHaveBeenCalledWith({ status: "paid", payment_status: "paid" })
   })
 })
 
@@ -50,36 +37,6 @@ describe("confirmTablePayment", () => {
   it("throws on error", async () => {
     const supabase = { rpc: vi.fn(() => Promise.resolve({ data: null, error: new Error("not_authorized") })) } as unknown as SupabaseClient
     await expect(confirmTablePayment(supabase, "table-1", "cash")).rejects.toThrow("not_authorized")
-  })
-})
-
-describe("confirmServedPayment", () => {
-  it("sets the payment method and marks paid, scoped to a served-and-pending order", async () => {
-    const eq2 = vi.fn(() => Promise.resolve({ error: null }))
-    const eq1 = vi.fn(() => ({ eq: eq2 }))
-    const eq0 = vi.fn(() => ({ eq: eq1 }))
-    const update = vi.fn(() => ({ eq: eq0 }))
-    const from = vi.fn(() => ({ update }))
-    const supabase = { from } as unknown as SupabaseClient
-
-    await confirmServedPayment(supabase, "order-1", "stripe")
-
-    expect(from).toHaveBeenCalledWith("orders")
-    expect(update).toHaveBeenCalledWith({ payment_method: "stripe", payment_status: "paid" })
-    expect(eq0).toHaveBeenCalledWith("id", "order-1")
-    expect(eq1).toHaveBeenCalledWith("status", "served")
-    expect(eq2).toHaveBeenCalledWith("payment_status", "pending")
-  })
-
-  it("throws on error", async () => {
-    const eq2 = vi.fn(() => Promise.resolve({ error: new Error("not_authorized") }))
-    const eq1 = vi.fn(() => ({ eq: eq2 }))
-    const eq0 = vi.fn(() => ({ eq: eq1 }))
-    const update = vi.fn(() => ({ eq: eq0 }))
-    const from = vi.fn(() => ({ update }))
-    const supabase = { from } as unknown as SupabaseClient
-
-    await expect(confirmServedPayment(supabase, "order-1", "cash")).rejects.toThrow("not_authorized")
   })
 })
 
@@ -239,46 +196,19 @@ describe("createSupabaseTableSettlementAdapter", () => {
     expect(count).toBe(2)
   })
 
-  it("settleOrder routes served dine-in orders through per-order confirm_order_payment (supporting qr and cash)", async () => {
+  it("settleRounds pays one Round per-order and merges several into one bill", async () => {
     const rpc = vi.fn(() => Promise.resolve({ data: 1, error: null }))
     const from = vi.fn()
     const adapter = createSupabaseTableSettlementAdapter({ from, rpc } as unknown as SupabaseClient)
 
-    await adapter.settleOrder({ id: "ord-1", orderType: "dine-in", status: "served", tableId: "table-1" }, "qr")
-
+    await adapter.settleRounds(["ord-1"], "qr")
     expect(rpc).toHaveBeenCalledWith("confirm_order_payment", { p_order_id: "ord-1", p_method: "qr" })
+
+    await adapter.settleRounds(["ord-1", "ord-2"])
+    expect(rpc).toHaveBeenCalledWith("confirm_consolidated_order_payment", {
+      p_order_ids: ["ord-1", "ord-2"],
+      p_method: "cash",
+    })
     expect(from).not.toHaveBeenCalled()
-  })
-
-  it("settleOrder routes legacy served pickup orders through confirmServedPayment", async () => {
-    const eq2 = vi.fn(() => Promise.resolve({ error: null }))
-    const eq1 = vi.fn(() => ({ eq: eq2 }))
-    const eq0 = vi.fn(() => ({ eq: eq1 }))
-    const update = vi.fn(() => ({ eq: eq0 }))
-    const from = vi.fn(() => ({ update }))
-    const rpc = vi.fn()
-    const adapter = createSupabaseTableSettlementAdapter({ from, rpc } as unknown as SupabaseClient)
-
-    await adapter.settleOrder({ id: "ord-pickup", orderType: "pickup", status: "served" }, "vnpay")
-
-    expect(rpc).not.toHaveBeenCalled()
-    expect(update).toHaveBeenCalledWith({ payment_method: "vnpay", payment_status: "paid" })
-    expect(eq0).toHaveBeenCalledWith("id", "ord-pickup")
-    expect(eq1).toHaveBeenCalledWith("status", "served")
-    expect(eq2).toHaveBeenCalledWith("payment_status", "pending")
-  })
-
-  it("settleOrder routes legacy pending_payment orders through confirmCashPayment", async () => {
-    const eq = vi.fn(() => Promise.resolve({ error: null }))
-    const update = vi.fn(() => ({ eq }))
-    const from = vi.fn(() => ({ update }))
-    const rpc = vi.fn()
-    const adapter = createSupabaseTableSettlementAdapter({ from, rpc } as unknown as SupabaseClient)
-
-    await adapter.settleOrder({ id: "ord-pending", orderType: "pickup", status: "pending_payment" })
-
-    expect(rpc).not.toHaveBeenCalled()
-    expect(update).toHaveBeenCalledWith({ status: "paid", payment_status: "paid" })
-    expect(eq).toHaveBeenCalledWith("id", "ord-pending")
   })
 })

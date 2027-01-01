@@ -3,7 +3,6 @@ import type {
   KdsPreparationPort,
   OrderItemStatus,
   RevenuePort,
-  SettleableOrder,
   TableSettlementPort,
 } from "@/lib/supabase/order-kds"
 import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
@@ -113,48 +112,18 @@ export function createApiTableSettlementAdapter(): TableSettlementPort {
       return data.settledCount
     },
 
-    async settleOrder(
-      order: SettleableOrder,
+    async settleRounds(
+      orderIds: string[],
       method: RealPaymentMethod = "cash",
       amountReceived?: number
     ): Promise<void> {
-      await requestJson<{ ok: boolean }>(
-        `/api/staff/kds/orders/${encodeURIComponent(order.id)}/settle`,
-        {
-          ...CODE_OPTS,
-          method: "POST",
-          body:
-            amountReceived !== undefined
-              ? { status: order.status, method, amountReceived }
-              : { status: order.status, method },
-        }
-      )
-    },
-
-    async settleOrders(
-      orders: SettleableOrder[],
-      method: RealPaymentMethod = "cash",
-      amountReceived?: number
-    ): Promise<void> {
-      if (orders.length === 0) return
-      if (orders.length === 1) {
-        await this.settleOrder(orders[0]!, method, amountReceived)
-        return
-      }
-      const [primary, ...rest] = orders
-      await requestJson<{ ok: boolean }>(
-        `/api/staff/kds/orders/${encodeURIComponent(primary!.id)}/settle`,
-        {
-          ...CODE_OPTS,
-          method: "POST",
-          body: {
-            status: "served",
-            method,
-            mergeOrderIds: rest.map((o) => o.id),
-            ...(amountReceived !== undefined ? { amountReceived } : {}),
-          },
-        }
-      )
+      const [primary, ...rest] = orderIds
+      if (!primary) return
+      await requestJson<{ ok: boolean }>(`/api/staff/kds/orders/${encodeURIComponent(primary)}/settle`, {
+        ...CODE_OPTS,
+        method: "POST",
+        body: { method, mergeOrderIds: rest, ...(amountReceived !== undefined ? { amountReceived } : {}) },
+      })
     },
   }
 }

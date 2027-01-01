@@ -9,13 +9,13 @@ import type { TableSettlementPort } from "@/lib/supabase/order-kds"
 function makePort() {
   const serveOrders = vi.fn(async () => {})
   const settleTable = vi.fn(async () => 2)
-  const settleOrder = vi.fn(async () => {})
+  const settleRounds = vi.fn(async () => {})
   const port: TableSettlementPort = {
     serveOrders,
     settleTable,
-    settleOrder,
+    settleRounds,
   }
-  return { port, serveOrders, settleTable, settleOrder }
+  return { port, serveOrders, settleTable, settleRounds }
 }
 
 describe("selectReadyOrderIds", () => {
@@ -72,18 +72,22 @@ describe("createTableSettlementActions", () => {
 
     await actions.settleTableCash("table-1")
 
-    expect(settleTable).toHaveBeenCalledWith("table-1", "cash")
+    expect(settleTable).toHaveBeenCalledWith("table-1", "cash", undefined)
   })
 
-  it("settleOrder delegates to the settlement port with cash default or explicit method", async () => {
-    const { port, settleOrder } = makePort()
-    const actions = createTableSettlementActions(port)
-    const order = { id: "ord-1", orderType: "pickup" as const, status: "served" as const }
+  it("settleRounds delegates to the port (cash by default), refreshes, and skips an empty list", async () => {
+    const { port, settleRounds } = makePort()
+    const onSettled = vi.fn()
+    const actions = createTableSettlementActions(port, onSettled)
 
-    await actions.settleOrder(order)
-    expect(settleOrder).toHaveBeenCalledWith(order, "cash")
+    await actions.settleRounds([])
+    expect(settleRounds).not.toHaveBeenCalled()
 
-    await actions.settleOrder(order, "stripe")
-    expect(settleOrder).toHaveBeenCalledWith(order, "stripe")
+    await actions.settleRounds(["ord-1", "ord-2"])
+    expect(settleRounds).toHaveBeenCalledWith(["ord-1", "ord-2"], "cash", undefined)
+
+    await actions.settleRounds(["ord-1"], "qr", 50000)
+    expect(settleRounds).toHaveBeenCalledWith(["ord-1"], "qr", 50000)
+    expect(onSettled).toHaveBeenCalledTimes(2)
   })
 })

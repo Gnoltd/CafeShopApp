@@ -29,11 +29,10 @@ const MAX_CANCEL_REASON_LENGTH = 300
 const D1_IN_CLAUSE_CHUNK_SIZE = 80
 const MAX_REVENUE_RANGE_MS = 93 * 24 * 60 * 60 * 1000
 
-export type PaymentAuditActor = {
-  actorUserId?: string | null
-  actorName?: string | null
-  actorRole?: string | null
+export type SettlementInput = {
+  method?: RealPaymentMethod
   amountReceived?: number | null
+  actor?: { userId?: string | null; name?: string | null; role?: string | null }
 }
 
 export type CancelOrderInput = {
@@ -394,338 +393,117 @@ export async function markD1OrderItemsServed(db: D1Database, orderIds: string[])
   }
 }
 
-export async function confirmD1TablePayment(
-  db: D1Database,
-  tableId: string,
-  method: RealPaymentMethod = "cash",
-  audit: PaymentAuditActor = {}
-): Promise<number> {
-  if (!VALID_PAYMENT_METHODS.has(method)) {
-    throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
-  }
-
-  const pendingRes = await db
-    .prepare(
-      `SELECT id, total
-       FROM orders
-       WHERE table_id = ? AND payment_status = 'pending' AND status <> 'cancelled'
-       ORDER BY created_at ASC`
-    )
-    .bind(tableId)
-    .all<{ id: string; total: number }>()
-  const pendingOrders = pendingRes.results ?? []
-  if (pendingOrders.length === 0) return 0
-
-  const expectedTotal = pendingOrders.reduce((sum, row) => sum + row.total, 0)
-  const amountReceived = resolveAmountReceived(expectedTotal, audit.amountReceived)
-  const actorUserId = audit.actorUserId ?? null
-  const actorName = audit.actorName?.trim() || null
-
-  const statements: D1PreparedStatement[] = pendingOrders.map((row, idx) =>
-    db
-      .prepare(
-        `UPDATE orders
-         SET payment_method = ?,
-             payment_status = 'paid',
-             paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-             paid_by = ?,
-             paid_by_name = ?,
-             amount_received = ?,
-             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
-      )
-      // Each Round records its own total; the first also carries the change, so the rows sum to the cash handed over.
-      .bind(method, actorUserId, actorName, idx === 0 ? row.total + amountReceived - expectedTotal : row.total, row.id)
-  )
-
-  statements.push(
-    buildAuditInsertStatement(db, {
-      orderId: pendingOrders[0]!.id,
-      tableId,
-      action: "payment_confirmed",
-      actorUserId,
-      actorName,
-      actorRole: audit.actorRole,
-      paymentMethod: method,
-      expectedAmount: expectedTotal,
-      amountReceived,
-      metadata: {
-        scope: "table",
-        settledOrderIds: pendingOrders.map((o) => o.id),
-      },
-    })
-  )
-
-  await db.batch(statements)
-  return pendingOrders.length
-}
-
 /**
- * Per-order settlement for KDS ("Sẵn sàng" -> QR / Tiền mặt).
- * Marks ONLY the specified order as paid with the chosen method, stamps paid_at &
- * payment audit fields (actor + amount_received), and appends an immutable audit log.
+ * Table Settlement: pays one or more unpaid Rounds of one Table as a single bill.
+ * Several Rounds are merged into the earliest one (items, totals, round submissions),
+ * the KDS Ticket status is re-derived from the items (unmade drinks stay on the KDS),
+ * and payment + audit are written in one batch. Already paid, cancelled or unknown ids
+ * are skipped.
  */
-export async function confirmD1OrderPayment(
-  db: D1Database,
-  orderId: string,
-  method: RealPaymentMethod = "cash",
-  audit: PaymentAuditActor = {}
-): Promise<number> {
-  if (!VALID_PAYMENT_METHODS.has(method)) {
-    throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
-  }
-  const id = orderId.trim()
-  if (!id) {
-    throw new D1KdsError("invalid_order_id", "Order ID is required.", 400)
-  }
-
-  const order = await db
-    .prepare(
-      `SELECT id, table_id, total
-       FROM orders
-       WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
-    )
-    .bind(id)
-    .first<{ id: string; table_id: string | null; total: number }>()
-  if (!order) return 0
-
-  const amountReceived = resolveAmountReceived(order.total, audit.amountReceived)
-  const actorUserId = audit.actorUserId ?? null
-  const actorName = audit.actorName?.trim() || null
-
-  const results = await db.batch([
-    db
-      .prepare(
-        `UPDATE orders
-         SET payment_method = ?,
-             payment_status = 'paid',
-             paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-             paid_by = ?,
-             paid_by_name = ?,
-             amount_received = ?,
-             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
-      )
-      .bind(method, actorUserId, actorName, amountReceived, id),
-    buildAuditInsertStatement(db, {
-      orderId: order.id,
-      tableId: order.table_id,
-      action: "payment_confirmed",
-      actorUserId,
-      actorName,
-      actorRole: audit.actorRole,
-      paymentMethod: method,
-      expectedAmount: order.total,
-      amountReceived,
-      metadata: { scope: "order" },
-    }),
-  ])
-
-  return results[0]?.meta?.changes ?? 0
-}
-
-/**
- * Consolidates one or more unpaid orders from the same table into a single
- * primary order (earliest created_at) and marks it paid with the chosen method
- * plus immutable payment audit logging (who confirmed, amount received, merged round IDs).
- */
-export async function confirmD1ConsolidatedOrderPayment(
+export async function settleD1Rounds(
   db: D1Database,
   orderIds: string[],
-  method: RealPaymentMethod = "cash",
-  audit: PaymentAuditActor = {}
-): Promise<{ primaryOrderId: string; mergedCount: number }> {
+  input: SettlementInput = {}
+): Promise<{ primaryOrderId: string | null; settledCount: number }> {
+  const method = input.method ?? "cash"
   if (!VALID_PAYMENT_METHODS.has(method)) {
     throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
   }
-
-  const uniqueIds = Array.from(new Set(orderIds.map((id) => id.trim()).filter((id) => id.length > 0)))
-  if (uniqueIds.length === 0) {
+  const ids = Array.from(new Set(orderIds.map((id) => id.trim()).filter((id) => id.length > 0)))
+  if (ids.length === 0) {
     throw new D1KdsError("invalid_order_id", "At least one order ID is required.", 400)
   }
 
-  if (uniqueIds.length === 1) {
-    const updated = await confirmD1OrderPayment(db, uniqueIds[0]!, method, audit)
-    return { primaryOrderId: uniqueIds[0]!, mergedCount: updated }
-  }
-
-  const placeholders = uniqueIds.map(() => "?").join(", ")
   const rowsRes = await db
     .prepare(
-      `SELECT id, table_id, subtotal, discount_amount, tax_amount, total, created_at
+      `SELECT id, table_id, subtotal, discount_amount, tax_amount, total
        FROM orders
-       WHERE id IN (${placeholders}) AND payment_status = 'pending' AND status <> 'cancelled'
+       WHERE id IN (${ids.map(() => "?").join(", ")}) AND payment_status = 'pending' AND status <> 'cancelled'
        ORDER BY created_at ASC, rowid ASC`
     )
-    .bind(...uniqueIds)
-    .all<{
-      id: string
-      table_id: string | null
-      subtotal: number
-      discount_amount: number
-      tax_amount: number
-      total: number
-      created_at: string
-    }>()
-
+    .bind(...ids)
+    .all<{ id: string; table_id: string | null; subtotal: number; discount_amount: number; tax_amount: number; total: number }>()
   const rows = rowsRes.results ?? []
-  if (rows.length === 0) {
-    return { primaryOrderId: uniqueIds[0]!, mergedCount: 0 }
+  if (rows.length === 0) return { primaryOrderId: null, settledCount: 0 }
+
+  const [primary, ...merged] = rows as [(typeof rows)[number], ...typeof rows]
+  if (merged.length > 0 && (!primary.table_id || merged.some((row) => row.table_id !== primary.table_id))) {
+    throw new D1KdsError("cross_table_merge", "Only unpaid orders from the same table can be merged.", 400)
   }
 
-  const primary = rows[0]!
-  const secondaries = rows.slice(1)
-
-  if (secondaries.length > 0) {
-    if (!primary.table_id || secondaries.some((row) => row.table_id !== primary.table_id)) {
-      throw new D1KdsError(
-        "cross_table_merge",
-        "Only unpaid orders from the same table can be merged.",
-        400
-      )
-    }
-
-    const totalSubtotal = rows.reduce((sum, r) => sum + r.subtotal, 0)
-    const totalDiscount = rows.reduce((sum, r) => sum + r.discount_amount, 0)
-    const totalTax = rows.reduce((sum, r) => sum + r.tax_amount, 0)
-    const grandTotal = rows.reduce((sum, r) => sum + r.total, 0)
-    const amountReceived = resolveAmountReceived(grandTotal, audit.amountReceived)
-    const actorUserId = audit.actorUserId ?? null
-    const actorName = audit.actorName?.trim() || null
-    const secondaryIds = secondaries.map((r) => r.id)
-    const secPlaceholders = secondaryIds.map(() => "?").join(", ")
-
-    await db.batch([
-      db
-        .prepare(`UPDATE order_items SET order_id = ? WHERE order_id IN (${secPlaceholders})`)
-        .bind(primary.id, ...secondaryIds),
-      db
-        .prepare(`UPDATE table_round_submissions SET order_id = ? WHERE order_id IN (${secPlaceholders})`)
-        .bind(primary.id, ...secondaryIds),
-      db
-        .prepare(
-          `UPDATE orders
-           SET subtotal = ?,
-               discount_amount = ?,
-               tax_amount = ?,
-               total = ?,
-               -- Moved items keep their own status; re-derive the ticket status like
-               -- trg_order_items_sync_order_status so unmade drinks stay on the KDS.
-               status = CASE
-                 WHEN status NOT IN ('preparing', 'ready', 'served') THEN status
-                 WHEN NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = orders.id AND status <> 'served') THEN 'served'
-                 WHEN EXISTS (SELECT 1 FROM order_items WHERE order_id = orders.id AND status = 'preparing') THEN 'preparing'
-                 ELSE 'ready'
-               END,
-               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ?`
-        )
-        .bind(totalSubtotal, totalDiscount, totalTax, grandTotal, primary.id),
-      db.prepare(`DELETE FROM orders WHERE id IN (${secPlaceholders})`).bind(...secondaryIds),
-      db
-        .prepare(
-          `UPDATE orders
-           SET payment_method = ?,
-               payment_status = 'paid',
-               paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-               paid_by = ?,
-               paid_by_name = ?,
-               amount_received = ?,
-               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
-        )
-        .bind(method, actorUserId, actorName, amountReceived, primary.id),
-      buildAuditInsertStatement(db, {
-        orderId: primary.id,
-        tableId: primary.table_id,
-        action: "payment_confirmed",
-        actorUserId,
-        actorName,
-        actorRole: audit.actorRole,
-        paymentMethod: method,
-        expectedAmount: grandTotal,
-        amountReceived,
-        metadata: {
-          scope: "consolidated",
-          mergedOrderIds: rows.map((r) => ({ id: r.id, total: r.total })),
-        },
-      }),
-    ])
-
-    return { primaryOrderId: primary.id, mergedCount: rows.length }
-  }
-
-  const updated = await confirmD1OrderPayment(db, primary.id, method, audit)
-  return { primaryOrderId: primary.id, mergedCount: updated }
-}
-
-export async function confirmD1ServedPayment(
-  db: D1Database,
-  orderId: string,
-  method: RealPaymentMethod = "cash"
-): Promise<void> {
-  if (!VALID_PAYMENT_METHODS.has(method)) {
-    throw new D1KdsError("invalid_payment_method", "Invalid payment method.", 400)
-  }
-  await db
-    .prepare(
-      `UPDATE orders
-       SET payment_method = ?,
-           payment_status = 'paid',
-           paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = ? AND status = 'served' AND payment_status = 'pending'`
-    )
-    .bind(method, orderId)
-    .run()
-}
-
-export async function confirmD1CashPayment(
-  db: D1Database,
-  orderId: string,
-  audit: PaymentAuditActor = {}
-): Promise<void> {
-  const order = await db
-    .prepare(
-      `SELECT id, table_id, total
-       FROM orders
-       WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
-    )
-    .bind(orderId)
-    .first<{ id: string; table_id: string | null; total: number }>()
-  if (!order) return
-
-  const amountReceived = resolveAmountReceived(order.total, audit.amountReceived)
-  const actorUserId = audit.actorUserId ?? null
-  const actorName = audit.actorName?.trim() || null
+  const sum = (key: "subtotal" | "discount_amount" | "tax_amount" | "total") =>
+    rows.reduce((acc, row) => acc + row[key], 0)
+  const total = sum("total")
+  const amountReceived = resolveAmountReceived(total, input.amountReceived)
+  const actorUserId = input.actor?.userId ?? null
+  const actorName = input.actor?.name?.trim() || null
+  const mergedIds = merged.map((row) => row.id)
+  const mergedIn = mergedIds.map(() => "?").join(", ")
 
   await db.batch([
+    ...(mergedIds.length > 0
+      ? [
+          db.prepare(`UPDATE order_items SET order_id = ? WHERE order_id IN (${mergedIn})`).bind(primary.id, ...mergedIds),
+          db
+            .prepare(`UPDATE table_round_submissions SET order_id = ? WHERE order_id IN (${mergedIn})`)
+            .bind(primary.id, ...mergedIds),
+          db.prepare(`DELETE FROM orders WHERE id IN (${mergedIn})`).bind(...mergedIds),
+        ]
+      : []),
     db
       .prepare(
         `UPDATE orders
-         SET status = 'paid',
-             payment_status = 'paid',
+         SET subtotal = ?, discount_amount = ?, tax_amount = ?, total = ?,
+             -- same rule as trg_order_items_sync_order_status, for the items merged in
+             status = CASE
+               WHEN status NOT IN ('preparing', 'ready', 'served') THEN status
+               WHEN NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = orders.id AND status <> 'served') THEN 'served'
+               WHEN EXISTS (SELECT 1 FROM order_items WHERE order_id = orders.id AND status = 'preparing') THEN 'preparing'
+               ELSE 'ready'
+             END,
+             payment_method = ?, payment_status = 'paid',
              paid_at = COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-             paid_by = ?,
-             paid_by_name = ?,
-             amount_received = ?,
+             paid_by = ?, paid_by_name = ?, amount_received = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ? AND payment_status = 'pending' AND status <> 'cancelled'`
+         WHERE id = ?`
       )
-      .bind(actorUserId, actorName, amountReceived, orderId),
+      .bind(
+        sum("subtotal"),
+        sum("discount_amount"),
+        sum("tax_amount"),
+        total,
+        method,
+        actorUserId,
+        actorName,
+        amountReceived,
+        primary.id
+      ),
     buildAuditInsertStatement(db, {
-      orderId: order.id,
-      tableId: order.table_id,
+      orderId: primary.id,
+      tableId: primary.table_id,
       action: "payment_confirmed",
       actorUserId,
       actorName,
-      actorRole: audit.actorRole,
-      paymentMethod: "cash",
-      expectedAmount: order.total,
+      actorRole: input.actor?.role,
+      paymentMethod: method,
+      expectedAmount: total,
       amountReceived,
-      metadata: { scope: "legacy_cash" },
+      metadata: { settledOrders: rows.map((row) => ({ id: row.id, total: row.total })) },
     }),
   ])
+
+  return { primaryOrderId: primary.id, settledCount: rows.length }
+}
+
+/** Table Settlement of every unpaid Round of a Table (see settleD1Rounds). Returns the Rounds settled. */
+export async function settleD1Table(db: D1Database, tableId: string, input: SettlementInput = {}): Promise<number> {
+  const res = await db
+    .prepare("SELECT id FROM orders WHERE table_id = ? AND payment_status = 'pending' AND status <> 'cancelled'")
+    .bind(tableId)
+    .all<{ id: string }>()
+  const ids = (res.results ?? []).map((row) => row.id)
+  if (ids.length === 0) return 0
+  return (await settleD1Rounds(db, ids, input)).settledCount
 }
 
 /**

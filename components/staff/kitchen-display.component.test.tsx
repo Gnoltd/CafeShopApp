@@ -79,13 +79,9 @@ function setup(initial: KdsOrderRow[], overrides: Partial<KdsPreparationPort> = 
   const settle: TableSettlementPort = {
     serveOrders: vi.fn(async () => {}),
     settleTable: vi.fn(async () => 0),
-    settleOrder: vi.fn(async (o: { id: string; status: string }) => {
-      calls.push(`settle:${o.id}:${o.status}`)
-      orders = orders.filter((x) => x.id !== o.id)
-    }),
-    settleOrders: vi.fn(async (os: { id: string }[]) => {
-      calls.push(`merge:${os.map((o) => o.id).join(",")}`)
-      orders = orders.filter((x) => !os.some((o) => o.id === x.id))
+    settleRounds: vi.fn(async (ids: string[]) => {
+      calls.push(`settle:${ids.join(",")}`)
+      orders = orders.filter((x) => !ids.includes(x.id))
     }),
     ...settleOverrides,
   }
@@ -108,19 +104,19 @@ describe("KitchenDisplay", () => {
     await waitFor(() => expect(kds.confirmOrder).toHaveBeenCalledWith("new1"))
   })
 
-  it("hands a ready ticket over BEFORE charging it, then settles it as served with the chosen method", async () => {
+  it("hands a ready ticket over BEFORE charging it, then settles it with the chosen method", async () => {
     const { calls, settle } = setup([order({ id: "r1", status: "ready", items: [item("r1-i", "ready")] })])
     fireEvent.click(await btn("confirmComplete"))
     fireEvent.click(await btn("payQr"))
-    await waitFor(() => expect(settle.settleOrder).toHaveBeenCalled())
-    expect(calls).toEqual(["serve:r1", "settle:r1:served"])
-    expect(settle.settleOrder).toHaveBeenCalledWith(expect.objectContaining({ id: "r1", status: "served" }), "qr")
+    await waitFor(() => expect(settle.settleRounds).toHaveBeenCalled())
+    expect(calls).toEqual(["serve:r1", "settle:r1"])
+    expect(settle.settleRounds).toHaveBeenCalledWith(["r1"], "qr", undefined)
   })
 
   it("settles an already-served ticket without another hand-over", async () => {
     const { calls } = setup([order({ id: "s1", status: "served", items: [item("s1-i", "served")] })])
     fireEvent.click(await btn("payCash"))
-    await waitFor(() => expect(calls).toEqual(["settle:s1:served"]))
+    await waitFor(() => expect(calls).toEqual(["settle:s1"]))
   })
 
   it("settles a Table's several served Rounds as one merged bill", async () => {
@@ -130,7 +126,7 @@ describe("KitchenDisplay", () => {
     ])
     expect(await screen.findByText("KitchenDisplay.mergedRoundsBadge")).toBeInTheDocument()
     fireEvent.click(await btn("payQr"))
-    await waitFor(() => expect(calls).toEqual(["merge:m1,m2"]))
+    await waitFor(() => expect(calls).toEqual(["settle:m1,m2"]))
   })
 
   it.each([
@@ -138,7 +134,7 @@ describe("KitchenDisplay", () => {
     ["boom", "KitchenDisplay.updateError"],
   ])("maps a settlement failure %s to %s", async (code, message) => {
     setup([order({ id: "s1", status: "served", items: [item("x", "served")] })], {}, {
-      settleOrder: vi.fn(async () => {
+      settleRounds: vi.fn(async () => {
         throw new Error(code)
       }),
     })

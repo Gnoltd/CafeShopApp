@@ -32,7 +32,7 @@ export function KitchenDisplay() {
     completedCount,
     avgTimeLabel,
   } = useKitchenOrders()
-  const { settleOrder, settleOrders } = useTableSettlement()
+  const { settleRounds } = useTableSettlement()
   const t = useTranslations("KitchenDisplay")
   const locale = useLocale()
   const [now, setNow] = useState(0)
@@ -101,22 +101,16 @@ export function KitchenDisplay() {
     ) => {
       setError(null)
       try {
-        if (mergedOrders && mergedOrders.length > 1) {
-          await settleOrders(
-            mergedOrders.map((o) => ({ ...o, status: "served" })),
-            method,
-            amountReceived
-          )
-          return
-        }
-        if (order.status === "ready") await handOverOrder(order.id)
-        await settleOrder({ ...order, status: "served" }, method, amountReceived)
+        const rounds = mergedOrders && mergedOrders.length > 1 ? mergedOrders : [order]
+        // Paying a single "ready" ticket also hands it over, so it leaves the KDS.
+        if (rounds.length === 1 && order.status === "ready") await handOverOrder(order.id)
+        await settleRounds(rounds.map((o) => o.id), method, amountReceived)
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : ""
         setError(msg === "insufficient_amount_received" ? t("insufficientCashError") : t("updateError"))
       }
     },
-    [handOverOrder, settleOrder, settleOrders, t]
+    [handOverOrder, settleRounds, t]
   )
 
   const handleCancelOrder = useCallback(

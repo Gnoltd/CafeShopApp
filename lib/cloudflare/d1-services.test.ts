@@ -33,10 +33,9 @@ import {
   D1KdsError,
   advanceD1OrderItemStatus,
   cancelD1Order,
-  confirmD1ConsolidatedOrderPayment,
   confirmD1KitchenOrder,
-  confirmD1OrderPayment,
-  confirmD1TablePayment,
+  settleD1Rounds,
+  settleD1Table,
   createD1Table,
   getD1ActiveSessionTableIds,
   getD1CancelledOrders,
@@ -223,7 +222,7 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     expect(bill.chargeTotal).toBe(66000)
 
     // Staff confirms cash payment -> triggers complete order, close session, and return table to available.
-    const settled = await confirmD1TablePayment(db, table1.id, "cash")
+    const settled = await settleD1Table(db, table1.id)
     expect(settled).toBe(1)
 
     // KDS ticket cleared, table session closed, table status = available (ready for next guest immediately).
@@ -338,7 +337,7 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     const r1ItemId = kds.find((o) => o.id === round1.orderId)!.items[0]!.id
     await advanceD1OrderItemStatus(db, r1ItemId, "ready")
     await markD1OrderItemsServed(db, [round1.orderId])
-    expect(await confirmD1OrderPayment(db, round1.orderId, "qr")).toBe(1)
+    expect(await settleD1Rounds(db, [round1.orderId], { method: "qr" })).toMatchObject({ settledCount: 1 })
 
     // Round 1 is completed, but Round 2 is still active so table stays occupied & session stays active!
     kds = await getD1KitchenOrders(db)
@@ -351,7 +350,7 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     const r2ItemId = kds[0]!.items[0]!.id
     await advanceD1OrderItemStatus(db, r2ItemId, "ready")
     await markD1OrderItemsServed(db, [round2.orderId])
-    expect(await confirmD1OrderPayment(db, round2.orderId, "cash")).toBe(1)
+    expect(await settleD1Rounds(db, [round2.orderId])).toMatchObject({ settledCount: 1 })
 
     expect(await getD1KitchenOrders(db)).toHaveLength(0)
     expect(await getD1ActiveSessionTableIds(db)).not.toContain(table.id)
@@ -457,12 +456,12 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
     await markD1OrderItemsServed(db, [table3Round.orderId])
 
     await expect(
-      confirmD1ConsolidatedOrderPayment(db, [round1.orderId, table3Round.orderId], "qr")
+      settleD1Rounds(db, [round1.orderId, table3Round.orderId], { method: "qr" })
     ).rejects.toMatchObject({ code: "cross_table_merge", status: 400 })
 
     // Consolidate & pay Table 2's 2 rounds via QR into ONE single order!
-    const merged = await confirmD1ConsolidatedOrderPayment(db, [round2.orderId, round1.orderId], "qr")
-    expect(merged).toEqual({ primaryOrderId: round1.orderId, mergedCount: 2 })
+    const merged = await settleD1Rounds(db, [round2.orderId, round1.orderId], { method: "qr" })
+    expect(merged).toEqual({ primaryOrderId: round1.orderId, settledCount: 2 })
 
     // Table 2 session is closed and table returns to available, while Table 3 stays active.
     expect((await getD1TableByQrToken(db, table2.qrToken!))?.status).toBe("available")
@@ -596,18 +595,14 @@ describe("Cloudflare D1 End-to-End Services (Real SQLite + Migrations + Triggers
 
     // 2. Payment audit trail: reject insufficient cash (< 50,000), accept 100,000 and log change 50,000 + actor!
     await expect(
-      confirmD1ConsolidatedOrderPayment(db, [round1.orderId], "cash", {
-        actorUserId: staff.userId,
-        actorName: "Lan Thu Ngân",
-        actorRole: "staff",
+      settleD1Rounds(db, [round1.orderId], {
+        actor: { userId: staff.userId, name: "Lan Thu Ngân", role: "staff" },
         amountReceived: 40000,
       })
     ).rejects.toMatchObject({ code: "insufficient_amount_received", status: 400 })
 
-    await confirmD1ConsolidatedOrderPayment(db, [round1.orderId], "cash", {
-      actorUserId: staff.userId,
-      actorName: "Lan Thu Ngân",
-      actorRole: "staff",
+    await settleD1Rounds(db, [round1.orderId], {
+      actor: { userId: staff.userId, name: "Lan Thu Ngân", role: "staff" },
       amountReceived: 100000,
     })
 

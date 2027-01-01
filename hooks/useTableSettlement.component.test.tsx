@@ -14,8 +14,8 @@ describe("TableSettlementProvider / useTableSettlement", () => {
   it("provides table serving and cash/order settlement through the injected port", async () => {
     const serveOrders = vi.fn(async () => {})
     const settleTable = vi.fn(async () => 3)
-    const settleOrder = vi.fn(async () => {})
-    const port: TableSettlementPort = { serveOrders, settleTable, settleOrder }
+    const settleRounds = vi.fn(async () => {})
+    const port: TableSettlementPort = { serveOrders, settleTable, settleRounds }
 
     const wrapper = ({ children }: { children: ReactNode }) => (
       <TableSettlementProvider port={port}>{children}</TableSettlementProvider>
@@ -31,14 +31,11 @@ describe("TableSettlementProvider / useTableSettlement", () => {
         "table-1"
       )
       await result.current.settleTableCash("table-1")
-      await result.current.settleOrder({ id: "o-3", orderType: "dine-in", status: "served", tableId: "table-1" })
+      await result.current.settleRounds(["o-3"])
     })
 
     expect(serveOrders).toHaveBeenCalledWith(["o-1"])
-    expect(settleTable).toHaveBeenCalledWith("table-1", "cash")
-    expect(settleOrder).toHaveBeenCalledWith(
-      { id: "o-3", orderType: "dine-in", status: "served", tableId: "table-1" },
-      "cash"
-    )
+    expect(settleTable).toHaveBeenCalledWith("table-1", "cash", undefined)
+    expect(settleRounds).toHaveBeenCalledWith(["o-3"], "cash", undefined)
   })
 })

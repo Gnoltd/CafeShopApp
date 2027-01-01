@@ -8,7 +8,6 @@ import { useOptionalKitchenOrdersRefetch } from "@/hooks/useKitchenOrders"
 import {
   createSupabaseTableSettlementAdapter,
   type KdsOrderRow,
-  type SettleableOrder,
   type TableSettlementPort,
 } from "@/lib/supabase/order-kds"
 import type { RealPaymentMethod } from "@/lib/supabase/order-mapping"
@@ -41,12 +40,12 @@ export type TableSettlementActions = {
     tableId?: string
   ) => Promise<void>
   settleTableCash: (tableId: string, amountReceived?: number) => Promise<void>
-  settleOrder: (order: SettleableOrder, method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
-  settleOrders: (orders: SettleableOrder[], method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
+  /** Table Settlement of one or more Rounds of one Table as a single bill. */
+  settleRounds: (orderIds: string[], method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
 }
 
 /**
- * Builds table-serving and payment-settlement actions over a `TableSettlementPort`.
+ * Builds table-serving and Table Settlement actions over a `TableSettlementPort`.
  */
 export function createTableSettlementActions(
   port: TableSettlementPort,
@@ -60,38 +59,12 @@ export function createTableSettlementActions(
       await onSettled?.()
     },
     async settleTableCash(tableId, amountReceived) {
-      if (amountReceived !== undefined) {
-        await port.settleTable(tableId, "cash", amountReceived)
-      } else {
-        await port.settleTable(tableId, "cash")
-      }
+      await port.settleTable(tableId, "cash", amountReceived)
       await onSettled?.()
     },
-    async settleOrder(order, method = "cash", amountReceived) {
-      if (amountReceived !== undefined) {
-        await port.settleOrder(order, method, amountReceived)
-      } else {
-        await port.settleOrder(order, method)
-      }
-      await onSettled?.()
-    },
-    async settleOrders(orders, method = "cash", amountReceived) {
-      if (orders.length === 0) return
-      if (port.settleOrders) {
-        if (amountReceived !== undefined) {
-          await port.settleOrders(orders, method, amountReceived)
-        } else {
-          await port.settleOrders(orders, method)
-        }
-      } else {
-        for (const order of orders) {
-          if (amountReceived !== undefined) {
-            await port.settleOrder(order, method, amountReceived)
-          } else {
-            await port.settleOrder(order, method)
-          }
-        }
-      }
+    async settleRounds(orderIds, method = "cash", amountReceived) {
+      if (orderIds.length === 0) return
+      await port.settleRounds(orderIds, method, amountReceived)
       await onSettled?.()
     },
   }
@@ -100,7 +73,7 @@ export function createTableSettlementActions(
 const TableSettlementContext = createContext<TableSettlementActions | null>(null)
 
 /**
- * Provides staff table serving and cash/legacy order settlement actions.
+ * Provides staff table serving and Table Settlement actions.
  */
 export function TableSettlementProvider({
   children,

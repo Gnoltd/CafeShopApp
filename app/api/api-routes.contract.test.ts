@@ -443,16 +443,16 @@ describe("KDS & Table Settlement routes", () => {
     const short = await call("kdsSettle", "POST", {
       as: "staff",
       params: { id: r.orderId },
-      body: { status: "served", method: "cash", amountReceived: 1000 },
+      body: { method: "cash", amountReceived: 1000 },
     })
     expect(short).toMatchObject({ status: 400, json: { code: "insufficient_amount_received" } })
 
     const paid = await call("kdsSettle", "POST", {
       as: "staff",
       params: { id: r.orderId },
-      body: { status: "served", method: "qr", amountReceived: 60000 },
+      body: { method: "qr", amountReceived: 60000 },
     })
-    expect(paid.json).toEqual({ ok: true, primaryOrderId: r.orderId, mergedCount: 1 })
+    expect(paid.json).toEqual({ ok: true, primaryOrderId: r.orderId, settledCount: 1 })
     expect((await call("kdsOrders", "GET", { as: "staff" })).json.kitchenOrders).toEqual([])
 
     const { from, to } = { from: new Date(Date.now() - 3.6e6).toISOString(), to: new Date(Date.now() + 3.6e6).toISOString() }
@@ -467,9 +467,9 @@ describe("KDS & Table Settlement routes", () => {
     const res = await call("kdsSettle", "POST", {
       as: "staff",
       params: { id: r2.orderId },
-      body: { status: "served", method: "cash", mergeOrderIds: [r1.orderId, "", 5] },
+      body: { method: "cash", mergeOrderIds: [r1.orderId, "", 5] },
     })
-    expect(res.json).toEqual({ ok: true, primaryOrderId: r1.orderId, mergedCount: 2 })
+    expect(res.json).toEqual({ ok: true, primaryOrderId: r1.orderId, settledCount: 2 })
   })
 
   it("cancels with the reason and the signed-in name; staff cannot cancel a served order but a manager can", async () => {

@@ -79,9 +79,8 @@ function createInMemoryStaffOrdersStore(initialOrders: KdsOrder[]) {
       }
       return count
     }),
-    settleOrder: vi.fn(async (order, method = "cash") => {
-      const target = orders.find((o) => o.id === order.id)
-      if (target) {
+    settleRounds: vi.fn(async (ids, method = "cash") => {
+      for (const target of orders.filter((o) => ids.includes(o.id))) {
         target.paymentStatus = "paid"
         target.paymentMethod = method
       }

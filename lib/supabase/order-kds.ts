@@ -116,30 +116,6 @@ export async function markOrderItemsServed(supabase: SupabaseClient, orderIds: s
   if (error) throw error
 }
 
-export async function confirmCashPayment(supabase: SupabaseClient, orderId: string): Promise<void> {
-  const { error } = await supabase.from("orders").update({ status: "paid", payment_status: "paid" }).eq("id", orderId)
-  if (error) throw error
-}
-
-// A served pickup order's deferred payment can be confirmed as paid via
-// whichever method the customer actually used, not just cash -- staff picks
-// the method in the KDS UI and this records both in one write. Scoped to
-// status='served' AND payment_status='pending' so a stale/duplicate tap
-// can't overwrite an order a gateway webhook already settled independently.
-export async function confirmServedPayment(
-  supabase: SupabaseClient,
-  orderId: string,
-  method: RealPaymentMethod
-): Promise<void> {
-  const { error } = await supabase
-    .from("orders")
-    .update({ payment_method: method, payment_status: "paid" })
-    .eq("id", orderId)
-    .eq("status", "served")
-    .eq("payment_status", "pending")
-  if (error) throw error
-}
-
 // Confirms a table's whole unpaid balance as paid via whichever method the
 // customer actually used -- replaces the old cash-only RPC and the separate
 // "set method with no method chosen yet" step (markTableCashPayment): this
@@ -279,49 +255,26 @@ export function createSupabaseRevenueAdapter(supabase: SupabaseClient): RevenueP
   return { getPaidOrders: (fromIso, toIso) => getPaidOrders(supabase, fromIso, toIso) }
 }
 
-export type SettleableOrder = Pick<KdsOrderRow, "id" | "orderType" | "status" | "tableId">
-
 /**
- * Port for staff table serving and payment settlement operations.
- * Hides table-level RPCs and legacy pickup / pending_payment branching from UI callers.
+ * Port for staff table serving and Table Settlement.
+ * One Round or several Rounds of the same Table are always settled as one bill.
  */
 export interface TableSettlementPort {
   serveOrders: (orderIds: string[]) => Promise<void>
   settleTable: (tableId: string, method?: RealPaymentMethod, amountReceived?: number) => Promise<number>
-  settleOrder: (order: SettleableOrder, method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
-  /** Consolidates & settles multiple served unpaid orders from the same table into one paid order. */
-  settleOrders?: (orders: SettleableOrder[], method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
+  settleRounds: (orderIds: string[], method?: RealPaymentMethod, amountReceived?: number) => Promise<void>
 }
 
 /**
- * Supabase adapter implementing table serving and cash/legacy order settlement.
+ * Supabase adapter implementing table serving and Table Settlement.
  */
 export function createSupabaseTableSettlementAdapter(supabase: SupabaseClient): TableSettlementPort {
   return {
     serveOrders: (orderIds) => markOrderItemsServed(supabase, orderIds),
     settleTable: (tableId, method = "cash") => confirmTablePayment(supabase, tableId, method),
-    async settleOrder(order, method = "cash") {
-      if (order.orderType === "dine-in" && order.status === "served") {
-        await confirmOrderPayment(supabase, order.id, method)
-        return
-      }
-      if (order.status === "served") {
-        await confirmServedPayment(supabase, order.id, method)
-        return
-      }
-      await confirmCashPayment(supabase, order.id)
-    },
-    async settleOrders(orders, method = "cash") {
-      if (orders.length === 0) return
-      if (orders.length === 1) {
-        await this.settleOrder(orders[0]!, method)
-        return
-      }
-      await confirmConsolidatedOrderPayment(
-        supabase,
-        orders.map((o) => o.id),
-        method
-      )
+    async settleRounds(orderIds, method = "cash") {
+      if (orderIds.length === 1) await confirmOrderPayment(supabase, orderIds[0]!, method)
+      else await confirmConsolidatedOrderPayment(supabase, orderIds, method)
     },
   }
 }

@@ -299,10 +299,10 @@ describe("KDS & Table Settlement ports over HTTP", () => {
     await kds.markOrdersServed([r.orderId])
 
     // kitchen-display.tsx shows a dedicated message when error.message === "insufficient_amount_received".
-    await expect(settle.settleOrder({ ...ticket!, status: "served" }, "cash", 1)).rejects.toMatchObject({
+    await expect(settle.settleRounds([ticket!.id], "cash", 1)).rejects.toMatchObject({
       message: "insufficient_amount_received",
     })
-    await settle.settleOrder({ ...ticket!, status: "served" }, "qr")
+    await settle.settleRounds([ticket!.id], "qr")
     expect(await kds.getKitchenOrders()).toEqual([])
 
     await loginAs("manager")
@@ -314,7 +314,7 @@ describe("KDS & Table Settlement ports over HTTP", () => {
     expect(rev.cancelledOrders).toEqual([])
   })
 
-  it("merges several Rounds into one bill with settleOrders", async () => {
+  it("merges several Rounds into one bill with settleRounds", async () => {
     const r1 = await guestRound(1)
     const r2 = await guestRound(1)
     await loginAs("staff")
@@ -322,7 +322,7 @@ describe("KDS & Table Settlement ports over HTTP", () => {
     await settle.serveOrders([r1.orderId, r2.orderId])
     const kds = createApiKdsPreparationAdapter()
     const tickets = await kds.getKitchenOrders()
-    await settle.settleOrders!(tickets.map((t) => ({ ...t, status: "served" })), "cash", 100000)
+    await settle.settleRounds(tickets.map((t) => t.id), "cash", 100000)
     expect(await kds.getKitchenOrders()).toEqual([])
 
     await loginAs("manager")
@@ -347,7 +347,7 @@ describe("KDS & Table Settlement ports over HTTP", () => {
     const before = requests.length
     await createApiKdsPreparationAdapter().markOrdersServed([])
     await createApiTableSettlementAdapter().serveOrders([])
-    await createApiTableSettlementAdapter().settleOrders!([])
+    await createApiTableSettlementAdapter().settleRounds([])
     expect(requests.length).toBe(before)
   })
 
