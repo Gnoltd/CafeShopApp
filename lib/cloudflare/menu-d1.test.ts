@@ -15,6 +15,7 @@ import {
   getD1MenuItems,
   getD1ModifierGroups,
   getD1ShopSettings,
+  saveD1MenuItem,
   setD1ItemCategories,
   setD1ItemModifierGroups,
   setD1ItemSizes,
@@ -263,6 +264,44 @@ describe("Menu Item links: categories, modifier groups, sizes", () => {
     await addD1CartItem(db, token, { menuItemId: item.id, sizeId: sizeXL, modifierIds: [] })
     await expect(setD1ItemSizes(db, item.id, [{ name: "L", priceDelta: 6000 }])).rejects.toMatchObject({ code: "size_in_use" })
     await expect(placeD1TableRound(db, token)).resolves.toMatchObject({ total: expect.any(Number) })
+  })
+})
+
+describe("Saving a Menu Item with its links in one step", () => {
+  it("creates the item with categories, modifier groups and sizes together", async () => {
+    const cat = await createD1Category(db, { nameVi: "Trà", nameEn: "Tea", sortOrder: 1 })
+    const group = await createD1ModifierGroup(db, { nameVi: "Đá", nameEn: "Ice", priceDelta: 0 })
+    const saved = await saveD1MenuItem(db, null, {
+      ...input({ categoryIds: [cat.id], hasSizeOptions: true }),
+      modifierGroupIds: [group.id],
+      sizes: [{ name: " L ", priceDelta: 5000 }],
+    })
+    expect(saved.categoryIds).toEqual([cat.id])
+    expect(saved.modifierGroups.map((g) => g.id)).toEqual([group.id])
+    expect(saved.sizes.map((x) => [x.name, x.priceDelta])).toEqual([["L", 5000]])
+  })
+
+  it("a create that fails on its links leaves no orphan Menu Item", async () => {
+    await expect(saveD1MenuItem(db, null, { ...input(), modifierGroupIds: ["ghost-group"] })).rejects.toBeTruthy()
+    expect((await getD1MenuItems(db)).map((i) => i.nameEn)).not.toContain("Test Tea")
+  })
+
+  it("an edit refused on its sizes leaves the item's own fields unchanged", async () => {
+    const created = await saveD1MenuItem(db, null, { ...input({ hasSizeOptions: true }), sizes: [{ name: "M", priceDelta: 0 }] })
+    const token = await tableToken()
+    await addD1CartItem(db, token, { menuItemId: created.id, sizeId: created.sizes[0]!.id, modifierIds: [] })
+    await expect(
+      saveD1MenuItem(db, created.id, { ...input({ nameEn: "Renamed", hasSizeOptions: true }), sizes: [] })
+    ).rejects.toMatchObject({ code: "size_in_use" })
+    expect((await getD1MenuItemById(db, created.id))!.nameEn).toBe("Test Tea")
+  })
+
+  it("leaves modifier groups and sizes alone when they are not given", async () => {
+    const group = await createD1ModifierGroup(db, { nameVi: "Đá", nameEn: "Ice", priceDelta: 0 })
+    const created = await saveD1MenuItem(db, null, { ...input(), modifierGroupIds: [group.id] })
+    const toggled = await saveD1MenuItem(db, created.id, input({ isAvailable: false }))
+    expect(toggled.isAvailable).toBe(false)
+    expect(toggled.modifierGroups.map((g) => g.id)).toEqual([group.id])
   })
 })
 

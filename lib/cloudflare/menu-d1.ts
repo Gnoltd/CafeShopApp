@@ -307,64 +307,56 @@ function validateMenuItemInput(input: MenuItemInput) {
   }
 }
 
-export async function createD1MenuItem(db: D1Database, input: MenuItemInput): Promise<MenuItem> {
-  const v = validateMenuItemInput(input)
-  const id = crypto.randomUUID()
-  await db
-    .prepare(
-      `INSERT INTO menu_items
-        (id, name_vi, name_en, description_vi, description_en, base_price, icon, is_available, is_popular, image_url, has_size_options)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      id,
-      v.nameVi,
-      v.nameEn,
-      v.descriptionVi,
-      v.descriptionEn,
-      v.basePrice,
-      v.icon,
-      v.isAvailable,
-      v.isPopular,
-      v.imageUrl,
-      v.hasSizeOptions
-    )
-    .run()
+export type MenuItemLinksInput = { modifierGroupIds?: string[]; sizes?: MenuItemSizeInput[] }
 
-  const created = await getD1MenuItemById(db, id)
-  if (!created) throw new D1MenuError("not_found", "Created menu item not found.", 500)
-  return created
+/**
+ * Creates (id = null) or updates a Menu Item together with its categories and, when given,
+ * its modifier groups and sizes, in one batch: it is saved whole or not at all.
+ */
+export async function saveD1MenuItem(
+  db: D1Database,
+  id: string | null,
+  input: MenuItemInput & MenuItemLinksInput
+): Promise<MenuItem> {
+  const v = validateMenuItemInput(input)
+  const itemId = id ?? crypto.randomUUID()
+  if (id && !(await db.prepare("SELECT 1 AS found FROM menu_items WHERE id = ?").bind(id).first())) {
+    throw new D1MenuError("not_found", "Menu item not found.", 404)
+  }
+  const fields = [v.nameVi, v.nameEn, v.descriptionVi, v.descriptionEn, v.basePrice, v.icon, v.isAvailable, v.isPopular, v.imageUrl, v.hasSizeOptions]
+  const statements: D1PreparedStatement[] = [
+    id
+      ? db
+          .prepare(
+            `UPDATE menu_items
+             SET name_vi = ?, name_en = ?, description_vi = ?, description_en = ?,
+                 base_price = ?, icon = ?, is_available = ?, is_popular = ?,
+                 image_url = ?, has_size_options = ?
+             WHERE id = ?`
+          )
+          .bind(...fields, itemId)
+      : db
+          .prepare(
+            `INSERT INTO menu_items
+              (name_vi, name_en, description_vi, description_en, base_price, icon, is_available, is_popular, image_url, has_size_options, id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(...fields, itemId),
+    ...itemLinkStatements(db, "menu_item_categories", "category_id", itemId, input.categoryIds),
+  ]
+  if (input.modifierGroupIds) {
+    statements.push(...itemLinkStatements(db, "menu_item_modifier_groups", "modifier_group_id", itemId, input.modifierGroupIds))
+  }
+  if (input.sizes) statements.push(...(await itemSizeStatements(db, itemId, input.sizes)))
+  await db.batch(statements)
+
+  const saved = await getD1MenuItemById(db, itemId)
+  if (!saved) throw new D1MenuError("not_found", "Saved menu item not found.", 500)
+  return saved
 }
 
-export async function updateD1MenuItem(db: D1Database, id: string, input: MenuItemInput): Promise<MenuItem> {
-  const v = validateMenuItemInput(input)
-  await db
-    .prepare(
-      `UPDATE menu_items
-       SET name_vi = ?, name_en = ?, description_vi = ?, description_en = ?,
-           base_price = ?, icon = ?, is_available = ?, is_popular = ?,
-           image_url = ?, has_size_options = ?
-       WHERE id = ?`
-    )
-    .bind(
-      v.nameVi,
-      v.nameEn,
-      v.descriptionVi,
-      v.descriptionEn,
-      v.basePrice,
-      v.icon,
-      v.isAvailable,
-      v.isPopular,
-      v.imageUrl,
-      v.hasSizeOptions,
-      id
-    )
-    .run()
-
-  const updated = await getD1MenuItemById(db, id)
-  if (!updated) throw new D1MenuError("not_found", "Menu item not found.", 404)
-  return updated
-}
+export const createD1MenuItem = (db: D1Database, input: MenuItemInput) => saveD1MenuItem(db, null, input)
+export const updateD1MenuItem = (db: D1Database, id: string, input: MenuItemInput) => saveD1MenuItem(db, id, input)
 
 export async function deleteD1MenuItem(db: D1Database, id: string): Promise<void> {
   // order_items / table_cart_items reference menu_items without ON DELETE: refuse with a clear 409.
@@ -599,45 +591,26 @@ export async function updateD1ModifierGroup(
   }
 }
 
-export async function setD1ItemModifierGroups(
+function itemLinkStatements(
   db: D1Database,
+  table: "menu_item_categories" | "menu_item_modifier_groups",
+  column: "category_id" | "modifier_group_id",
   itemId: string,
-  groupIds: string[]
-): Promise<void> {
-  const uniqueIds = Array.from(new Set(groupIds))
-  const statements: D1PreparedStatement[] = [
-    db.prepare("DELETE FROM menu_item_modifier_groups WHERE menu_item_id = ?").bind(itemId),
-    ...uniqueIds.map((groupId) =>
-      db
-        .prepare("INSERT INTO menu_item_modifier_groups (menu_item_id, modifier_group_id) VALUES (?, ?)")
-        .bind(itemId, groupId)
+  ids: string[]
+): D1PreparedStatement[] {
+  return [
+    db.prepare(`DELETE FROM ${table} WHERE menu_item_id = ?`).bind(itemId),
+    ...Array.from(new Set(ids)).map((linkId) =>
+      db.prepare(`INSERT INTO ${table} (menu_item_id, ${column}) VALUES (?, ?)`).bind(itemId, linkId)
     ),
   ]
-  await db.batch(statements)
 }
 
-export async function setD1ItemCategories(
-  db: D1Database,
-  itemId: string,
-  categoryIds: string[]
-): Promise<void> {
-  const uniqueIds = Array.from(new Set(categoryIds))
-  const statements: D1PreparedStatement[] = [
-    db.prepare("DELETE FROM menu_item_categories WHERE menu_item_id = ?").bind(itemId),
-    ...uniqueIds.map((categoryId) =>
-      db
-        .prepare("INSERT INTO menu_item_categories (menu_item_id, category_id) VALUES (?, ?)")
-        .bind(itemId, categoryId)
-    ),
-  ]
-  await db.batch(statements)
-}
-
-export async function setD1ItemSizes(
+async function itemSizeStatements(
   db: D1Database,
   itemId: string,
   sizes: MenuItemSizeInput[]
-): Promise<void> {
+): Promise<D1PreparedStatement[]> {
   // Sizes are matched by name (UNIQUE per item) and updated in place: ordered / in-cart lines
   // reference size ids, so delete-and-recreate would break on every re-save.
   const existingRes = await db
@@ -687,6 +660,19 @@ export async function setD1ItemSizes(
             .bind(crypto.randomUUID(), itemId, name, priceDelta, index)
     )
   })
+  return statements
+}
+
+export async function setD1ItemModifierGroups(db: D1Database, itemId: string, groupIds: string[]): Promise<void> {
+  await db.batch(itemLinkStatements(db, "menu_item_modifier_groups", "modifier_group_id", itemId, groupIds))
+}
+
+export async function setD1ItemCategories(db: D1Database, itemId: string, categoryIds: string[]): Promise<void> {
+  await db.batch(itemLinkStatements(db, "menu_item_categories", "category_id", itemId, categoryIds))
+}
+
+export async function setD1ItemSizes(db: D1Database, itemId: string, sizes: MenuItemSizeInput[]): Promise<void> {
+  const statements = await itemSizeStatements(db, itemId, sizes)
   if (statements.length > 0) await db.batch(statements)
 }
 

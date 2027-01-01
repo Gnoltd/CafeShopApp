@@ -1,5 +1,5 @@
-import { createD1MenuItem, getD1MenuItems } from "@/lib/cloudflare/menu-d1"
-import { parseMenuItemInput } from "@/lib/cloudflare/menu-input"
+import { getD1MenuItems, saveD1MenuItem } from "@/lib/cloudflare/menu-d1"
+import { parseMenuItemInput, parseMenuItemLinksInput } from "@/lib/cloudflare/menu-input"
 import { withStaffRoute } from "@/lib/cloudflare/route-handler"
 
 const MENU_ROLES = ["manager", "admin"] as const
@@ -12,7 +12,8 @@ export const POST = withStaffRoute(
   MENU_ROLES,
   async ({ request, db }) => {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
-    const item = await createD1MenuItem(db, parseMenuItemInput(body))
+    const { modifierGroupIds, sizes } = parseMenuItemLinksInput(body)
+    const item = await saveD1MenuItem(db, null, { ...parseMenuItemInput(body), modifierGroupIds, sizes })
     return { item }
   },
   { successStatus: 201 }

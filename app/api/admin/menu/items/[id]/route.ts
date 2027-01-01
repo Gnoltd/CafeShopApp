@@ -2,9 +2,9 @@ import { jsonNoStore } from "@/lib/cloudflare/api-auth"
 import {
   deleteD1MenuItem,
   getD1MenuItemById,
-  updateD1MenuItem,
+  saveD1MenuItem,
 } from "@/lib/cloudflare/menu-d1"
-import { parseMenuItemInput } from "@/lib/cloudflare/menu-input"
+import { parseMenuItemInput, parseMenuItemLinksInput } from "@/lib/cloudflare/menu-input"
 import { withStaffRoute } from "@/lib/cloudflare/route-handler"
 
 const MENU_ROLES = ["manager", "admin"] as const
@@ -17,7 +17,8 @@ export const GET = withStaffRoute<{ id: string }>(MENU_ROLES, async ({ db, param
 
 export const PATCH = withStaffRoute<{ id: string }>(MENU_ROLES, async ({ request, db, params }) => {
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
-  const item = await updateD1MenuItem(db, params.id, parseMenuItemInput(body))
+  const { modifierGroupIds, sizes } = parseMenuItemLinksInput(body)
+  const item = await saveD1MenuItem(db, params.id, { ...parseMenuItemInput(body), modifierGroupIds, sizes })
   return { item }
 })
 

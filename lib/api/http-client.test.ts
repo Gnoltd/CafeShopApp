@@ -76,7 +76,7 @@ describe("Shared HTTP API client & deepened Cloudflare adapters", () => {
     expect(snapshot.pendingPaymentOrders).toHaveLength(1)
   })
 
-  it("createApiMenuAdapter.saveMenuItem saves item and commits categories, modifiers, and sizes in ONE links PUT", async () => {
+  it("createApiMenuAdapter.saveMenuItem saves the item with categories, modifiers and sizes in ONE request", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -134,22 +134,17 @@ describe("Shared HTTP API client & deepened Cloudflare adapters", () => {
     })
 
     expect(saved.id).toBe("item-1")
-    // Exactly 2 HTTP calls total (POST /items + 1 combined PUT /items/item-1/links), NOT 4!
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      "/api/admin/menu/items/item-1/links",
-      expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify({
-          categoryIds: ["cat-1"],
-          modifierGroupIds: ["mod-1"],
-          sizes: [
-            { name: "M", priceDelta: 0 },
-            { name: "L", priceDelta: 8000 },
-          ],
-        }),
-      })
-    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe("/api/admin/menu/items")
+    expect(init).toMatchObject({ method: "POST" })
+    expect(JSON.parse(init.body)).toMatchObject({
+      categoryIds: ["cat-1"],
+      modifierGroupIds: ["mod-1"],
+      sizes: [
+        { name: "M", priceDelta: 0 },
+        { name: "L", priceDelta: 8000 },
+      ],
+    })
   })
 })

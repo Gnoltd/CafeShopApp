@@ -131,27 +131,17 @@ export function createApiMenuAdapter(): MenuPort {
       return data.url
     },
 
-    // Deepened single-PUT link commit: saves item + uploads optional image, then
-    // commits categories, modifierGroups, and sizes in ONE PUT (2 HTTP trips instead of 5).
+    // One request: the Worker saves the item and all its links in a single batch.
     async saveMenuItem(input: SaveMenuItemInput): Promise<MenuItem> {
-      const itemInput: MenuItemInput = input.imageFile
-        ? { ...input.item, imageUrl: await adapter.uploadMenuItemImage(input.imageFile) }
-        : input.item
-      const saved = input.editingId
-        ? await adapter.updateMenuItem(input.editingId, itemInput)
-        : await adapter.createMenuItem(itemInput)
-      const linksRes = await requestJson<{ ok: boolean; item?: MenuItem | null }>(
-        `/api/admin/menu/items/${encodeURIComponent(saved.id)}/links`,
-        {
-          method: "PUT",
-          body: {
-            categoryIds: itemInput.categoryIds,
-            modifierGroupIds: input.extraGroupIds,
-            sizes: input.sizes,
-          },
-        }
-      )
-      return linksRes.item ?? saved
+      const imageUrl = input.imageFile ? await adapter.uploadMenuItemImage(input.imageFile) : input.item.imageUrl
+      const body = { ...input.item, imageUrl, modifierGroupIds: input.extraGroupIds, sizes: input.sizes }
+      const data = input.editingId
+        ? await requestJson<{ item: MenuItem }>(`/api/admin/menu/items/${encodeURIComponent(input.editingId)}`, {
+            method: "PATCH",
+            body,
+          })
+        : await requestJson<{ item: MenuItem }>("/api/admin/menu/items", { method: "POST", body })
+      return data.item
     },
   }
 
