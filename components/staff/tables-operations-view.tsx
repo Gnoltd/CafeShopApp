@@ -1,5 +1,6 @@
 "use client"
 
+import { deriveTicketStatus } from "@/lib/kds-ticket-model"
 import { useEffect, useState, useSyncExternalStore } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import QRCode from "qrcode"
@@ -350,7 +351,7 @@ export function TablesOperationsView() {
           ) : (
             summary.rounds.map((order, index) => {
               const readyCount = order.items.filter((item) => item.status === "ready").reduce((sum, item) => sum + item.quantity, 0)
-              const allServed = order.items.every((item) => item.status === "served")
+              const allServed = deriveTicketStatus(order.items) === "served"
               return (
                 <div key={order.id} className="nb-border-sm rounded-xl bg-muted/60 p-4">
                   <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2">

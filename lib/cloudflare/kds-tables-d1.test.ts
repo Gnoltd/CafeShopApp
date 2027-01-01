@@ -157,6 +157,18 @@ describe("KDS Ticket queue", () => {
     expect((await getD1KitchenOrders(db))[0]!.status).toBe("ready")
   })
 
+  it("rejects skipping a step, an unknown item, and changes to a closed ticket", async () => {
+    const r = await round(tableA.token)
+    const [line] = (await getD1KitchenOrders(db))[0]!.items
+    await expect(advanceD1OrderItemStatus(db, line!.id, "served")).rejects.toMatchObject({
+      code: "invalid_transition",
+      status: 409,
+    })
+    await expect(advanceD1OrderItemStatus(db, "ghost", "ready")).rejects.toMatchObject({ code: "item_not_found", status: 404 })
+    await cancelD1Order(db, r.orderId, cancelBy(staff, "staff"))
+    await expect(advanceD1OrderItemStatus(db, line!.id, "ready")).rejects.toMatchObject({ code: "invalid_transition" })
+  })
+
   it("rejects an unknown item status", async () => {
     await expect(advanceD1OrderItemStatus(db, "x", "cooking" as never)).rejects.toMatchObject({
       code: "invalid_status",

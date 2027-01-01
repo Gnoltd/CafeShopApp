@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { KdsOrder } from "@/hooks/useKitchenOrders"
-import { buildKdsBoardColumns } from "./kds-ticket-model"
+import { buildKdsBoardColumns, deriveTicketStatus, isItemTransitionAllowed } from "./kds-ticket-model"
 
 function makeOrder(overrides: Partial<KdsOrder> & { id: string }): KdsOrder {
   return {
@@ -50,5 +50,26 @@ describe("lib/kds-ticket-model — buildKdsBoardColumns", () => {
     expect(columns.ready[1]!.order.id).toBe("o-served-r1")
     expect(columns.ready[1]!.order.total).toBe(54_000)
     expect(columns.ready[1]!.mergedOrders.map((o) => o.id)).toEqual(["o-served-r1", "o-served-r2"])
+  })
+})
+
+describe("KDS Ticket status rule (mirrors trg_order_items_sync_order_status)", () => {
+  it.each([
+    [["preparing", "ready"], "preparing"],
+    [["ready", "served"], "ready"],
+    [["served", "served"], "served"],
+    [["ready"], "ready"],
+  ] as const)("items %j -> %s", (statuses, expected) => {
+    expect(deriveTicketStatus(statuses.map((status) => ({ status })))).toBe(expected)
+  })
+
+  it("allows only one step forward or back per item", () => {
+    expect(isItemTransitionAllowed("preparing", "ready")).toBe(true)
+    expect(isItemTransitionAllowed("ready", "served")).toBe(true)
+    expect(isItemTransitionAllowed("served", "ready")).toBe(true)
+    expect(isItemTransitionAllowed("ready", "preparing")).toBe(true)
+    expect(isItemTransitionAllowed("preparing", "served")).toBe(false)
+    expect(isItemTransitionAllowed("served", "preparing")).toBe(false)
+    expect(isItemTransitionAllowed("ready", "ready")).toBe(false)
   })
 })

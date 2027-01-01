@@ -23,7 +23,9 @@ import {
   type OrderItemStatus,
 } from "@/lib/supabase/order-kds"
 import {
+  NEXT_ITEM_STATUS,
   PREV_ITEM_STATUS,
+  deriveTicketStatus,
   type KdsOrder,
   type KdsStatus,
 } from "@/lib/kds-ticket-model"
@@ -37,18 +39,6 @@ export const CANCEL_ORDER_UNSUPPORTED_ERROR = "cancel_order_unsupported"
 
 export { PREV_ITEM_STATUS, type KdsOrder, type KdsStatus }
 
-// One tap per drink -- lands on "ready" (visually identical to "served":
-// green, checked, struck through; KitchenBoard treats status !== "preparing"
-// as done). Sending the tap straight to "served" meant the last item
-// finishing on an already-paid order satisfied complete_order_when_served_and_paid
-// immediately, skipping the "Ready" column and recall. "served" is reached
-// only through the ticket-level "Đã Giao Khách" bulk hand-over once ready.
-const NEXT_ITEM_STATUS: Record<OrderItemStatus, OrderItemStatus | null> = {
-  preparing: "ready",
-  ready: "served",
-  served: null,
-}
-
 /**
  * Returns whether advancing `itemId` to `"served"` leaves every item in `order` served.
  */
@@ -57,7 +47,8 @@ export function willCompleteOrderOnAdvance(order: KdsOrderRow, itemId: string): 
 }
 
 /**
- * Returns a new `orders` array with one item's status replaced.
+ * Returns a new `orders` array with one item's status replaced and that KDS Ticket's
+ * status re-derived (only while it is on the preparation track, as the DB trigger does).
  */
 export function withItemStatus(
   orders: KdsOrderRow[],
@@ -65,11 +56,12 @@ export function withItemStatus(
   itemId: string,
   status: OrderItemStatus
 ): KdsOrderRow[] {
-  return orders.map((order) =>
-    order.id !== orderId
-      ? order
-      : { ...order, items: order.items.map((item) => (item.id === itemId ? { ...item, status } : item)) }
-  )
+  return orders.map((order) => {
+    if (order.id !== orderId) return order
+    const items = order.items.map((item) => (item.id === itemId ? { ...item, status } : item))
+    const onTrack = order.status === "paid" || order.status === "preparing" || order.status === "ready" || order.status === "served"
+    return { ...order, items, status: onTrack ? deriveTicketStatus(items) : order.status }
+  })
 }
 
 /**

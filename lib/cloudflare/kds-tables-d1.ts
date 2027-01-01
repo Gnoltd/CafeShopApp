@@ -1,3 +1,4 @@
+import { isItemTransitionAllowed } from "@/lib/kds-ticket-model"
 import {
   NOTHING_TO_RECALL_ERROR,
   type KdsOrderItemRow,
@@ -378,7 +379,24 @@ export async function advanceD1OrderItemStatus(
   if (!VALID_ITEM_STATUSES.has(newStatus)) {
     throw new D1KdsError("invalid_status", "Invalid order item status.", 400)
   }
-  await db.prepare("UPDATE order_items SET status = ? WHERE id = ?").bind(newStatus, itemId).run()
+  const item = await db
+    .prepare(
+      `SELECT oi.status, o.status AS order_status
+       FROM order_items oi JOIN orders o ON o.id = oi.order_id
+       WHERE oi.id = ?`
+    )
+    .bind(itemId)
+    .first<{ status: OrderItemStatus; order_status: string }>()
+  if (!item) throw new D1KdsError("item_not_found", "Order item not found.", 404)
+  const onTrack = ["paid", "preparing", "ready", "served"].includes(item.order_status)
+  if (!onTrack || !isItemTransitionAllowed(item.status, newStatus)) {
+    throw new D1KdsError("invalid_transition", "An item moves one step at a time on an open ticket.", 409)
+  }
+  // Guarded on the status just read so a concurrent tap cannot skip a step.
+  await db
+    .prepare("UPDATE order_items SET status = ? WHERE id = ? AND status = ?")
+    .bind(newStatus, itemId, item.status)
+    .run()
 }
 
 export async function markD1OrderItemsServed(db: D1Database, orderIds: string[]): Promise<void> {

@@ -4,10 +4,26 @@ import type { RealOrderStatus } from "@/lib/supabase/order-mapping"
 export type KdsStatus = Extract<RealOrderStatus, "paid" | "preparing" | "ready">
 export type KdsOrder = KdsOrderRow
 
+// An item moves one step at a time: preparing <-> ready <-> served.
+export const NEXT_ITEM_STATUS: Record<OrderItemStatus, OrderItemStatus | null> = {
+  preparing: "ready",
+  ready: "served",
+  served: null,
+}
 export const PREV_ITEM_STATUS: Record<OrderItemStatus, OrderItemStatus | null> = {
   preparing: null,
   ready: "preparing",
   served: "ready",
+}
+
+export function isItemTransitionAllowed(from: OrderItemStatus, to: OrderItemStatus): boolean {
+  return NEXT_ITEM_STATUS[from] === to || PREV_ITEM_STATUS[from] === to
+}
+
+/** KDS Ticket status from its items; same rule as trigger trg_order_items_sync_order_status. */
+export function deriveTicketStatus(items: readonly { status: OrderItemStatus }[]): "preparing" | "ready" | "served" {
+  if (items.every((item) => item.status === "served")) return "served"
+  return items.some((item) => item.status === "preparing") ? "preparing" : "ready"
 }
 
 export function formatElapsed(createdAt: number, now: number) {

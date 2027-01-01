@@ -56,6 +56,13 @@ describe("withItemStatus", () => {
     expect(next[0].items[1].status).toBe("ready")
     expect(orders[0].items[0].status).toBe("preparing")
   })
+
+  it("re-derives the KDS Ticket status so the ticket moves column without waiting for a refetch", () => {
+    const preparing = { ...makeOrder(["preparing", "ready"]), status: "preparing" as const }
+    expect(withItemStatus([preparing], "order-1", "item-0", "ready")[0].status).toBe("ready")
+    const ready = makeOrder(["ready", "ready"])
+    expect(withItemStatus([ready], "order-1", "item-1", "preparing")[0].status).toBe("preparing")
+  })
 })
 
 describe("advanceItemOptimistically", () => {
