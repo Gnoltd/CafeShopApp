@@ -67,7 +67,6 @@ const table: [RegExp, string[], () => Promise<unknown>][] = [
   [/^\/api\/admin\/menu\/categories\/([^/]+)$/, ["id"], () => import("@/app/api/admin/menu/categories/[id]/route")],
   [/^\/api\/admin\/menu\/items$/, [], () => import("@/app/api/admin/menu/items/route")],
   [/^\/api\/admin\/menu\/items\/([^/]+)$/, ["id"], () => import("@/app/api/admin/menu/items/[id]/route")],
-  [/^\/api\/admin\/menu\/items\/([^/]+)\/links$/, ["id"], () => import("@/app/api/admin/menu/items/[id]/links/route")],
   [/^\/api\/admin\/menu\/modifiers$/, [], () => import("@/app/api/admin/menu/modifiers/route")],
   [/^\/api\/admin\/menu\/modifiers\/([^/]+)$/, ["id"], () => import("@/app/api/admin/menu/modifiers/[id]/route")],
 ]
@@ -440,9 +439,10 @@ describe("MenuPort over HTTP", () => {
     const port = createApiMenuAdapter()
     await expect(port.createCategory({ nameVi: "", nameEn: "", sortOrder: 0 })).rejects.toMatchObject({ status: 400 })
     const cat = await port.createCategory({ nameVi: "A", nameEn: "A", sortOrder: 0 })
-    await port.setItemCategories(itemId, [cat.id])
+    const item = (await port.getMenuItemById(itemId))!
+    await port.updateMenuItem(itemId, { ...item, categoryIds: [cat.id] })
     await expect(port.deleteCategory(cat.id)).rejects.toMatchObject({ status: 409, code: "category_in_use" })
-    await port.setItemCategories(itemId, [])
+    await port.updateMenuItem(itemId, { ...item, categoryIds: [] })
     await port.deleteCategory(cat.id)
     expect((await port.getCategories()).map((c) => c.id)).not.toContain(cat.id)
   })

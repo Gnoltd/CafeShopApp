@@ -4,10 +4,8 @@ import { useEffect, useMemo, useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { Banknote, Download, QrCode, ReceiptText, TrendingUp, Wallet } from "lucide-react"
 import { SegmentedControl } from "@/components/motion/segmented-control"
-import { createClient } from "@/lib/supabase/client"
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { createApiRevenueAdapter } from "@/lib/api/kds-tables-adapter"
-import { createSupabaseRevenueAdapter, type KdsOrderRow, type RevenuePort } from "@/lib/supabase/order-kds"
+import { type KdsOrderRow, type RevenuePort } from "@/lib/supabase/order-kds"
 import { formatOrderId, formatVND } from "@/lib/format"
 import { methodOf, rangeBounds, summarizeRevenue, type RevenueMethod, type RevenueRange } from "@/lib/revenue-summary"
 import { cn } from "@/lib/utils"
@@ -27,7 +25,7 @@ export function RevenueReport({ port: injectedPort }: { port?: RevenuePort }) {
   const [port] = useState<RevenuePort>(
     () =>
       injectedPort ??
-      (isCloudflareD1Backend() ? createApiRevenueAdapter() : createSupabaseRevenueAdapter(createClient()))
+      createApiRevenueAdapter()
   )
   const [range, setRange] = useState<RevenueRange>("today")
   const [orders, setOrders] = useState<KdsOrderRow[]>([])

@@ -4,7 +4,6 @@ import type {
   MenuCategory,
   MenuItem,
   MenuItemInput,
-  MenuItemSizeInput,
   MenuModifierGroup,
   MenuPort,
   ModifierGroupInput,
@@ -98,27 +97,6 @@ export function createApiMenuAdapter(): MenuPort {
         { method: "PATCH", body: input }
       )
       return data.modifierGroup
-    },
-
-    async setItemModifierGroups(itemId: string, groupIds: string[]): Promise<void> {
-      await requestJson<{ ok: boolean }>(
-        `/api/admin/menu/items/${encodeURIComponent(itemId)}/links`,
-        { method: "PUT", body: { modifierGroupIds: groupIds } }
-      )
-    },
-
-    async setItemCategories(itemId: string, categoryIds: string[]): Promise<void> {
-      await requestJson<{ ok: boolean }>(
-        `/api/admin/menu/items/${encodeURIComponent(itemId)}/links`,
-        { method: "PUT", body: { categoryIds } }
-      )
-    },
-
-    async setItemSizes(itemId: string, sizes: MenuItemSizeInput[]): Promise<void> {
-      await requestJson<{ ok: boolean }>(
-        `/api/admin/menu/items/${encodeURIComponent(itemId)}/links`,
-        { method: "PUT", body: { sizes } }
-      )
     },
 
     async uploadMenuItemImage(file: File): Promise<string> {

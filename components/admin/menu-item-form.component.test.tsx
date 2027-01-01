@@ -3,10 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MenuCategory, MenuPort } from "@/lib/supabase/menu-data"
 import { MenuItemForm } from "./menu-item-form"
 
-const mocks = vi.hoisted(() => ({
-  createClient: vi.fn(),
-}))
-
 vi.mock("next-intl", () => ({
   useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
 }))
@@ -15,10 +11,6 @@ vi.mock("next/image", () => ({
   default: ({ src, alt }: { src: string; alt: string }) => (
     <span data-testid="next-image" data-src={src} aria-label={alt} />
   ),
-}))
-
-vi.mock("@/lib/supabase/client", () => ({
-  createClient: () => mocks.createClient(),
 }))
 
 const CATEGORIES: MenuCategory[] = [
@@ -39,9 +31,6 @@ function createFormPort(overrides: Partial<MenuPort> = {}): MenuPort {
     getModifierGroups: vi.fn(async () => []),
     createModifierGroup: vi.fn(),
     updateModifierGroup: vi.fn(),
-    setItemModifierGroups: vi.fn(),
-    setItemCategories: vi.fn(),
-    setItemSizes: vi.fn(),
     uploadMenuItemImage: vi.fn(async () => "https://cdn.example.com/coffee.png"),
     saveMenuItem: vi.fn(),
     ...overrides,
@@ -61,7 +50,6 @@ describe("MenuItemForm (Seam 4: real validateMenuItemImageFile + injected MenuPo
   const originalRevokeObjectURL = URL.revokeObjectURL
 
   beforeEach(() => {
-    mocks.createClient.mockReset()
     URL.createObjectURL = vi.fn(() => "blob:preview-url")
     URL.revokeObjectURL = vi.fn()
   })
@@ -71,7 +59,7 @@ describe("MenuItemForm (Seam 4: real validateMenuItemImageFile + injected MenuPo
     URL.revokeObjectURL = originalRevokeObjectURL
   })
 
-  it("uses injected MenuPort without calling createClient and fetches modifier groups once across rerenders", async () => {
+  it("uses the injected MenuPort and fetches modifier groups once across rerenders", async () => {
     const port = createFormPort()
     const { rerender } = render(
       <MenuItemForm categories={CATEGORIES} onCancel={vi.fn()} onSave={vi.fn()} port={port} />
@@ -81,7 +69,6 @@ describe("MenuItemForm (Seam 4: real validateMenuItemImageFile + injected MenuPo
 
     rerender(<MenuItemForm categories={[...CATEGORIES]} onCancel={vi.fn()} onSave={vi.fn()} port={port} />)
 
-    expect(mocks.createClient).not.toHaveBeenCalled()
     expect(port.getModifierGroups).toHaveBeenCalledTimes(1)
   })
 

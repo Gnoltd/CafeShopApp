@@ -4,9 +4,6 @@ import { Link } from "@/i18n/navigation"
 import { ScanQrButton } from "@/components/customer/scan-qr-button"
 import { HomeBestSellers } from "@/components/customer/home-best-sellers"
 import { getPublicMenuData } from "@/lib/supabase/menu-data-cached"
-import { getShopSettings } from "@/lib/supabase/settings-data"
-import { createClient } from "@/lib/supabase/server"
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { requireD1Database } from "@/lib/cloudflare/env"
 import { getD1ShopSettings } from "@/lib/cloudflare/menu-d1"
 
@@ -19,9 +16,7 @@ export default async function HomePage() {
   ])
   const [{ items }, shop] = await Promise.all([
     getPublicMenuData(),
-    isCloudflareD1Backend()
-      ? requireD1Database().then(({ db }) => getD1ShopSettings(db))
-      : createClient().then((supabase) => getShopSettings(supabase)),
+    requireD1Database().then(({ db }) => getD1ShopSettings(db)),
   ])
 
   const bestSellers = items.filter((i) => i.isPopular && i.isAvailable).slice(0, BEST_SELLER_LIMIT)

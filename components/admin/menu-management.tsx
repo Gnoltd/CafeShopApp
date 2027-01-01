@@ -9,11 +9,8 @@ import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import { formatVND } from "@/lib/format"
-import { createClient } from "@/lib/supabase/client"
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { createApiMenuAdapter } from "@/lib/api/menu-adapter"
 import {
-  createSupabaseMenuAdapter,
   type MenuCategory,
   type MenuIcon,
   type MenuItem,
@@ -50,7 +47,7 @@ export function MenuManagement({
   const t = useTranslations("AdminMenu")
   const [defaultPort] = useState<MenuPort>(() =>
     injectedPort ??
-    (isCloudflareD1Backend() ? createApiMenuAdapter() : createSupabaseMenuAdapter(createClient()))
+    createApiMenuAdapter()
   )
   const port = injectedPort ?? defaultPort
 

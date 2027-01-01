@@ -9,42 +9,17 @@ import type {
 } from "@/lib/supabase/table-session-data"
 
 const mocks = vi.hoisted(() => ({
-  createClientCalls: 0,
-  rpc: vi.fn(),
-  channel: vi.fn(),
+  adapterCalls: 0,
+  getSession: vi.fn(),
+  addCartItem: vi.fn(),
 }))
 
-vi.mock("@/lib/supabase/client", () => ({
-  createClient: () => {
-    mocks.createClientCalls += 1
-    return { rpc: mocks.rpc, channel: mocks.channel }
+vi.mock("@/lib/api/table-session-adapter", () => ({
+  createApiTableSessionAdapter: () => {
+    mocks.adapterCalls += 1
+    return { getSession: mocks.getSession, addCartItem: mocks.addCartItem }
   },
 }))
-
-const rawSession = (quantity = 1) => ({
-  session: {
-    id: "session-a",
-    paymentPending: false,
-    checkoutPromoCode: null,
-    checkoutDiscountAmount: 0,
-  },
-  cartItems: [
-    {
-      id: "item-a",
-      menuItemId: "coffee",
-      nameVi: "Cà phê",
-      nameEn: "Coffee",
-      sizeId: null,
-      modifierIds: [],
-      note: null,
-      unitPrice: 20000,
-      quantity,
-      version: quantity,
-    },
-  ],
-  rounds: [],
-  unpaidTotal: 0,
-})
 
 function makeItem(overrides: Partial<TableSessionCartItem> = {}): TableSessionCartItem {
   return {
@@ -171,10 +146,11 @@ function deferred<T = void>() {
 describe("useTableSession", () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    mocks.createClientCalls = 0
-    mocks.rpc.mockReset()
-    mocks.channel.mockReset()
-    mocks.rpc.mockResolvedValue({ data: rawSession(), error: null })
+    mocks.adapterCalls = 0
+    mocks.getSession.mockReset()
+    mocks.addCartItem.mockReset()
+    mocks.getSession.mockResolvedValue(makeSnapshot())
+    mocks.addCartItem.mockResolvedValue(undefined)
     window.localStorage.clear()
   })
 
@@ -183,48 +159,44 @@ describe("useTableSession", () => {
     vi.restoreAllMocks()
   })
 
-  describe("default Supabase browser adapter", () => {
-    it("polls through the QR RPC without subscribing to other tables' records", async () => {
+  describe("default API adapter", () => {
+    it("polls the Table Session while mounted and stops after unmount", async () => {
       const { unmount } = renderHook(() => useTableSession("qr-a"))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0)
       })
-      expect(mocks.createClientCalls).toBe(1)
-      expect(mocks.rpc).toHaveBeenCalledWith("get_table_session", { p_qr_token: "qr-a" })
-      expect(mocks.channel).not.toHaveBeenCalled()
-      mocks.rpc.mockClear()
+      expect(mocks.adapterCalls).toBe(1)
+      expect(mocks.getSession).toHaveBeenCalledWith("qr-a")
+      mocks.getSession.mockClear()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3300)
       })
-      expect(mocks.rpc).toHaveBeenCalledTimes(1)
+      expect(mocks.getSession).toHaveBeenCalledTimes(1)
       unmount()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(6000)
       })
-      expect(mocks.rpc).toHaveBeenCalledTimes(1)
+      expect(mocks.getSession).toHaveBeenCalledTimes(1)
     })
 
-    it("refreshes after a successful mutation without waiting for a broadcast", async () => {
+    it("refreshes after a successful mutation without waiting for the next poll", async () => {
       const { result } = renderHook(() => useTableSession("qr-a"))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0)
       })
-      mocks.rpc
-        .mockResolvedValueOnce({ data: null, error: null })
-        .mockResolvedValueOnce({ data: rawSession(2), error: null })
+      mocks.getSession.mockResolvedValue(makeSnapshot({ cartItems: [makeItem({ quantity: 2, version: 2 })] }))
       await act(async () => {
         await result.current.addItem({ menuItemId: "coffee", modifierIds: [] })
       })
       expect(result.current.cartItems[0].quantity).toBe(2)
-      expect(mocks.rpc).toHaveBeenLastCalledWith("get_table_session", { p_qr_token: "qr-a" })
     })
 
-    it("keeps previous data marked stale when a secure RPC read fails", async () => {
+    it("keeps previous data marked stale when a read fails", async () => {
       const { result } = renderHook(() => useTableSession("qr-a"))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0)
       })
-      mocks.rpc.mockResolvedValue({ data: null, error: new Error("offline") })
+      mocks.getSession.mockRejectedValue(new Error("offline"))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3300)
       })
@@ -234,13 +206,13 @@ describe("useTableSession", () => {
   })
 
   describe("injected TableSessionPort", () => {
-    it("never instantiates a Supabase client when a port is injected", async () => {
+    it("never builds the default adapter when a port is injected", async () => {
       const { port } = createInMemoryPort()
       const { result } = renderHook(() => useTableSession("qr-a", { port }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0)
       })
-      expect(mocks.createClientCalls).toBe(0)
+      expect(mocks.adapterCalls).toBe(0)
       expect(result.current.cartItems).toHaveLength(1)
     })
 

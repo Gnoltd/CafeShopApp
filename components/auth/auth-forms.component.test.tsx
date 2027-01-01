@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { LoginForm } from "./login-form"
 
 const mocks = vi.hoisted(() => ({
-  signInWithPassword: vi.fn(),
+  login: vi.fn(),
   push: vi.fn(),
 }))
 
@@ -28,19 +28,13 @@ vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
 }))
 
-vi.mock("@/lib/supabase/client", () => ({
-  createClient: () => ({
-    auth: { signInWithPassword: mocks.signInWithPassword },
-  }),
-}))
-
-vi.mock("@/lib/get-current-role", () => ({
-  getCurrentRole: vi.fn().mockResolvedValue("customer"),
+vi.mock("@/lib/api/staff-adapter", () => ({
+  loginWithCloudflareAuth: (...args: unknown[]) => mocks.login(...args),
 }))
 
 describe("LoginForm", () => {
   beforeEach(() => {
-    mocks.signInWithPassword.mockReset()
+    mocks.login.mockReset()
     mocks.push.mockReset()
   })
 
@@ -49,7 +43,7 @@ describe("LoginForm", () => {
   })
 
   it("signs in with the entered email/password", async () => {
-    mocks.signInWithPassword.mockResolvedValue({ data: { user: { id: "u1" } }, error: null })
+    mocks.login.mockResolvedValue({ user: { id: "u1", role: "staff" } })
     const user = userEvent.setup()
     render(<LoginForm />)
 
@@ -57,14 +51,12 @@ describe("LoginForm", () => {
     await user.type(screen.getByLabelText("Auth.passwordLabel"), "s3cret-pass")
     await user.click(screen.getByRole("button", { name: "Auth.login" }))
 
-    expect(mocks.signInWithPassword).toHaveBeenCalledWith({
-      email: "staff@example.com",
-      password: "s3cret-pass",
-    })
+    expect(mocks.login).toHaveBeenCalledWith("staff@example.com", "s3cret-pass", undefined)
+    expect(mocks.push).toHaveBeenCalledWith("/staff/orders")
   })
 
   it("shows a recoverable error and re-enables submit when sign-in fails", async () => {
-    mocks.signInWithPassword.mockResolvedValue({ data: null, error: new Error("invalid credentials") })
+    mocks.login.mockRejectedValue(new Error("invalid credentials"))
     const user = userEvent.setup()
     render(<LoginForm />)
 
@@ -90,7 +82,7 @@ describe("LoginForm", () => {
       remove: removeMock,
     }
 
-    mocks.signInWithPassword.mockResolvedValue({ data: null, error: new Error("bad pass") })
+    mocks.login.mockRejectedValue(new Error("bad pass"))
     const user = userEvent.setup()
     render(<LoginForm turnstileSiteKey="1x00000000000000000000AA" />)
 
@@ -113,11 +105,7 @@ describe("LoginForm", () => {
     await user.type(screen.getByLabelText("Auth.passwordLabel"), "wrong-pass")
     await user.click(button)
 
-    expect(mocks.signInWithPassword).toHaveBeenCalledWith({
-      email: "admin@phadincafe.vn",
-      password: "wrong-pass",
-      options: { captchaToken: "cf-turnstile-tok-1" },
-    })
+    expect(mocks.login).toHaveBeenCalledWith("admin@phadincafe.vn", "wrong-pass", "cf-turnstile-tok-1")
     expect(resetMock).toHaveBeenCalledWith("widget-login-1")
   })
 })

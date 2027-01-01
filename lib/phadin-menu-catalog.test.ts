@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import {
   PHADIN_CATEGORIES,
   PHADIN_MENU_ITEMS,
@@ -9,9 +9,8 @@ import {
   isLegacySeedCatalog,
   resolvePhadinCatalog,
   resolvePhadinMenuItemById,
-  syncPhadinMenuIfNeeded,
 } from "./phadin-menu-catalog"
-import type { MenuCategory, MenuItem } from "./supabase/menu-data"
+import type { MenuItem } from "./supabase/menu-data"
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public")
 
@@ -73,37 +72,4 @@ describe("PHADIN_MENU_ITEMS & PHADIN_CATEGORIES", () => {
     expect(resolvedById?.imageUrl).toBe("/images/menu/ca-phe-den-pha-din.jpg")
   })
 
-  it("syncs categories, items, category links, and sizes when legacy catalog is detected", async () => {
-    const upsertCategories = vi.fn().mockResolvedValue({ error: null })
-    const upsertItems = vi.fn().mockResolvedValue({ error: null })
-    const deleteIn = vi.fn().mockResolvedValue({ error: null })
-    const insertRows = vi.fn().mockResolvedValue({ error: null })
-
-    const supabase = {
-      from: vi.fn((table: string) => {
-        if (table === "categories") return { upsert: upsertCategories }
-        if (table === "menu_items") return { upsert: upsertItems }
-        return {
-          delete: () => ({ in: deleteIn }),
-          insert: insertRows,
-        }
-      }),
-    }
-
-    const legacyCategories: MenuCategory[] = [{ id: "c1", nameVi: "Bánh Ngọt", nameEn: "Pastries", sortOrder: 2 }]
-    const legacyItems: MenuItem[] = [
-      {
-        ...PHADIN_MENU_ITEMS[0],
-        nameVi: "Bánh Croissant Bơ",
-        nameEn: "Butter Croissant",
-        categoryIds: [legacyCategories[0].id],
-      },
-    ]
-
-    const synced = await syncPhadinMenuIfNeeded(supabase as never, legacyItems)
-    expect(synced).toBe(true)
-    expect(upsertCategories).toHaveBeenCalledTimes(1)
-    expect(upsertItems).toHaveBeenCalledTimes(1)
-    expect(insertRows).toHaveBeenCalledTimes(2)
-  })
 })

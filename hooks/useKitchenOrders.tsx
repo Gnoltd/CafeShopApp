@@ -10,14 +10,9 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import type { SupabaseClient } from "@supabase/supabase-js"
-import { createClient } from "@/lib/supabase/client"
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { createApiKdsPreparationAdapter } from "@/lib/api/kds-tables-adapter"
-import { useRealtimeChannel } from "@/hooks/useRealtimeChannel"
 import { useLatestRefetch, type LoadContext } from "@/hooks/useLatestRefetch"
 import {
-  createSupabaseKdsPreparationAdapter,
   type KdsOrderRow,
   type KdsPreparationPort,
   type OrderItemStatus,
@@ -142,32 +137,8 @@ type KitchenOrdersContextValue = {
 
 const KitchenOrdersContext = createContext<KitchenOrdersContextValue | null>(null)
 
-// Placing a table round writes one `orders` row plus one `order_items` row
-// per line in one transaction -- Realtime delivers N+1 change events ms apart.
+// Placing a table round produces several change events ms apart; coalesce the refetches.
 const KDS_REFETCH_DELAY_MS = 300
-
-function KdsRealtimeBridge({
-  supabase,
-  onChange,
-  onConnectionChange,
-}: {
-  supabase: SupabaseClient
-  onChange: () => void
-  onConnectionChange: (connected: boolean) => void
-}) {
-  // Unfiltered subscriptions: server-side filters don't reliably combine with
-  // RLS-gated Realtime; coalescing lives in useLatestRefetch.
-  useRealtimeChannel(
-    supabase,
-    "kitchen-orders-changes",
-    [
-      { table: "orders", event: "*", onChange },
-      { table: "order_items", event: "*", onChange },
-    ],
-    { onStatusChange: (status) => onConnectionChange(status === "SUBSCRIBED") }
-  )
-  return null
-}
 
 /**
  * Provides live KDS ticket state, per-item optimistic progression, hand-over,
@@ -180,25 +151,14 @@ export function KitchenOrdersProvider({
   children: ReactNode
   port?: KdsPreparationPort
 }) {
-  const useCloudflareApi = !port && isCloudflareD1Backend()
-  const [defaultSupabase] = useState<SupabaseClient | null>(() =>
-    port || useCloudflareApi ? null : createClient()
-  )
-  const [defaultPort] = useState<KdsPreparationPort>(() =>
-    port ??
-    (useCloudflareApi
-      ? createApiKdsPreparationAdapter()
-      : createSupabaseKdsPreparationAdapter(defaultSupabase!))
-  )
+  const [defaultPort] = useState<KdsPreparationPort>(() => port ?? createApiKdsPreparationAdapter())
   const activePort = port ?? defaultPort
 
   const [orders, setOrders] = useState<KdsOrderRow[]>([])
   const ordersRef = useRef<KdsOrderRow[]>([])
   const [pendingPaymentOrders, setPendingPaymentOrders] = useState<KdsOrderRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [isRealtimeConnected, setIsRealtimeConnected] = useState(
-    () => useCloudflareApi && !activePort.subscribe
-  )
+  const [isRealtimeConnected, setIsRealtimeConnected] = useState(false)
   const [completedCount, setCompletedCount] = useState(0)
   const [completedDurations, setCompletedDurations] = useState<number[]>([])
   const [pendingItemKeys, setPendingItemKeys] = useState<Set<string>>(() => new Set())
@@ -250,17 +210,6 @@ export function KitchenOrdersProvider({
       onConnectionChange: setIsRealtimeConnected,
     })
   }, [activePort, refetch])
-
-  // Interim live-refresh polling while Cloudflare D1 runs prior to Phase 4 Durable Object WebSockets.
-  useEffect(() => {
-    if (!useCloudflareApi || activePort.subscribe) return
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        refetch.trigger()
-      }
-    }, 3_000)
-    return () => window.clearInterval(timer)
-  }, [useCloudflareApi, activePort, refetch])
 
   const recordCompletedOrder = useCallback((createdAt: number) => {
     setCompletedCount((count) => count + 1)
@@ -414,13 +363,6 @@ export function KitchenOrdersProvider({
 
   return (
     <KitchenOrdersContext.Provider value={value}>
-      {defaultSupabase && (
-        <KdsRealtimeBridge
-          supabase={defaultSupabase}
-          onChange={refetch.trigger}
-          onConnectionChange={setIsRealtimeConnected}
-        />
-      )}
       {children}
     </KitchenOrdersContext.Provider>
   )

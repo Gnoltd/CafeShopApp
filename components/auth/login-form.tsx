@@ -8,10 +8,7 @@ import { useRouter } from "@/i18n/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { readInitialTheme } from "@/hooks/useTheme"
-import { createClient } from "@/lib/supabase/client"
-import { getCurrentRole } from "@/lib/get-current-role"
 import { ROLE_HOME } from "@/lib/roles"
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { loginWithCloudflareAuth } from "@/lib/api/staff-adapter"
 
 type TurnstileWidgetId = string
@@ -162,31 +159,12 @@ export function LoginForm({ nonce, turnstileSiteKey }: LoginFormProps = {}) {
     setLoading(true)
 
     try {
-      if (isCloudflareD1Backend()) {
-        const { user } = await loginWithCloudflareAuth(
-          email,
-          password,
-          isTurnstileEnabled ? turnstileToken : undefined
-        )
-        router.push(ROLE_HOME[user.role ?? "customer"] ?? "/menu")
-        return
-      }
-
-      const supabase = createClient()
-      const { data, error: signInError } = await supabase.auth.signInWithPassword(
-        isTurnstileEnabled
-          ? { email, password, options: { captchaToken: turnstileToken } }
-          : { email, password }
+      const { user } = await loginWithCloudflareAuth(
+        email,
+        password,
+        isTurnstileEnabled ? turnstileToken : undefined
       )
-
-      if (signInError) {
-        setLoading(false)
-        setError(signInError.message)
-        return
-      }
-
-      const role = data.user ? await getCurrentRole(supabase) : null
-      router.push(ROLE_HOME[role ?? "customer"] ?? "/menu")
+      router.push(ROLE_HOME[user.role ?? "customer"] ?? "/menu")
     } catch (err) {
       setLoading(false)
       setError(err instanceof Error ? err.message : t("loginError"))

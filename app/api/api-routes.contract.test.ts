@@ -69,7 +69,6 @@ beforeAll(async () => {
     load("categoryById", import("./admin/menu/categories/[id]/route")),
     load("items", import("./admin/menu/items/route")),
     load("itemById", import("./admin/menu/items/[id]/route")),
-    load("itemLinks", import("./admin/menu/items/[id]/links/route")),
     load("modifiers", import("./admin/menu/modifiers/route")),
     load("modifierById", import("./admin/menu/modifiers/[id]/route")),
     load("upload", import("./admin/menu/upload/route")),
@@ -302,7 +301,6 @@ describe("Role gates on every staff/admin route", () => {
     ["itemById", "GET"],
     ["itemById", "PATCH"],
     ["itemById", "DELETE"],
-    ["itemLinks", "PUT"],
     ["modifiers", "GET"],
     ["modifiers", "POST"],
     ["modifierById", "PATCH"],
@@ -550,10 +548,18 @@ describe("Admin routes", () => {
     const id = created.json.item.id as string
     const cat = await call("categories", "POST", { as: "manager", body: { nameVi: "Trà", nameEn: "Tea", sortOrder: 1 } })
     expect(cat.status).toBe(201)
-    const linked = await call("itemLinks", "PUT", {
+    const linked = await call("itemById", "PATCH", {
       as: "manager",
       params: { id },
-      body: { categoryIds: [cat.json.category.id], sizes: [{ name: "L", priceDelta: 5000 }] },
+      body: {
+        nameVi: "Trà",
+        nameEn: "Tea",
+        basePrice: 20000,
+        icon: "cup-soda",
+        isAvailable: true,
+        categoryIds: [cat.json.category.id],
+        sizes: [{ name: "L", priceDelta: 5000 }],
+      },
     })
     expect(linked.json.item).toMatchObject({ categoryIds: [cat.json.category.id], sizes: [expect.objectContaining({ name: "L" })] })
 

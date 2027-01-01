@@ -21,11 +21,8 @@ import { FormDialog } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { formatVND } from "@/lib/format"
-import { createClient } from "@/lib/supabase/client"
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { createApiMenuAdapter } from "@/lib/api/menu-adapter"
 import {
-  createSupabaseMenuAdapter,
   validateMenuItemImageFile,
 } from "@/lib/supabase/menu-data"
 import {
@@ -120,7 +117,7 @@ export function MenuItemForm({
 
   const [defaultPort] = useState<MenuPort>(() =>
     injectedPort ??
-    (isCloudflareD1Backend() ? createApiMenuAdapter() : createSupabaseMenuAdapter(createClient()))
+    createApiMenuAdapter()
   )
   const port = injectedPort ?? defaultPort
   const [optionGroups, setOptionGroups] = useState<MenuModifierGroup[]>([])

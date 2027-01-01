@@ -48,11 +48,6 @@ jobs:
         run: npm run db:migrate:local
 
       - name: Build OpenNext Cloudflare Worker
-        env:
-          DATA_BACKEND: cloudflare-d1
-          NEXT_PUBLIC_DATA_BACKEND: cloudflare-d1
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co' }}
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'placeholder-key' }}
         run: npm run cf:build
 
   deploy:
@@ -75,11 +70,6 @@ jobs:
         run: npm ci
 
       - name: Build OpenNext Cloudflare Worker
-        env:
-          DATA_BACKEND: cloudflare-d1
-          NEXT_PUBLIC_DATA_BACKEND: cloudflare-d1
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co' }}
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'placeholder-key' }}
         run: npm run cf:build
 
       - name: Apply D1 Migrations (Remote)

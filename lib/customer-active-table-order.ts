@@ -1,9 +1,6 @@
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { createApiTableSessionAdapter } from "@/lib/api/table-session-adapter"
 import { clearGuestActiveTable } from "@/lib/guest-active-table"
 import type { MenuItemSelection } from "@/lib/menu-selection-types"
-import { createClient } from "@/lib/supabase/client"
-import { createSupabaseTableSessionAdapter } from "@/lib/supabase/table-session-data"
 
 export type ActiveTableAddOutcome = "added" | "rescan_required" | "fallback_navigate"
 
@@ -16,9 +13,7 @@ export async function addSelectionToActiveTable(
   qrToken: string,
   selection: MenuItemSelection
 ): Promise<ActiveTableAddOutcome> {
-  const port = isCloudflareD1Backend()
-    ? createApiTableSessionAdapter()
-    : createSupabaseTableSessionAdapter(createClient())
+  const port = createApiTableSessionAdapter()
 
   try {
     await port.addCartItem(qrToken, {

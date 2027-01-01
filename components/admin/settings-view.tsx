@@ -7,13 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
-import { createClient } from "@/lib/supabase/client"
-import {
-  getShopSettings,
-  updateShopSettings,
-  type ShopSettings,
-} from "@/lib/supabase/settings-data"
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
+import type { ShopSettings } from "@/lib/supabase/settings-data"
 import { fetchApiShopSettings, updateApiShopSettings } from "@/lib/api/settings-adapter"
 
 type ShopDraft = { shopName: string; address: string; phone: string; openingHours: string }
@@ -31,9 +25,6 @@ function toShopDraft(s: ShopSettings): ShopDraft {
 
 export function SettingsView() {
   const t = useTranslations("AdminSettings")
-  const useCloudflareApi = isCloudflareD1Backend()
-  const [supabase] = useState(() => (useCloudflareApi ? null : createClient()))
-
   const [savedShop, setSavedShop] = useState<ShopDraft>(EMPTY_SHOP)
   const [shopDraft, setShopDraft] = useState<ShopDraft>(EMPTY_SHOP)
 
@@ -43,8 +34,7 @@ export function SettingsView() {
   const [justSaved, setJustSaved] = useState(false)
 
   useEffect(() => {
-    const load = useCloudflareApi ? fetchApiShopSettings() : getShopSettings(supabase!)
-    load
+    fetchApiShopSettings()
       .then((shop) => {
         setSavedShop(toShopDraft(shop))
         setShopDraft(toShopDraft(shop))
@@ -62,11 +52,7 @@ export function SettingsView() {
     setError(null)
     setIsSaving(true)
     try {
-      if (useCloudflareApi) {
-        await updateApiShopSettings(shopDraft)
-      } else {
-        await updateShopSettings(supabase!, shopDraft)
-      }
+      await updateApiShopSettings(shopDraft)
       setSavedShop(shopDraft)
       setJustSaved(true)
       setTimeout(() => setJustSaved(false), 2000)

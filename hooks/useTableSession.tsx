@@ -1,8 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { createClient } from "@/lib/supabase/client"
-import { isCloudflareD1Backend } from "@/lib/backend-mode"
 import { createApiTableSessionAdapter } from "@/lib/api/table-session-adapter"
 import {
   nextAsyncLoadFlags,
@@ -11,7 +9,6 @@ import {
 } from "@/hooks/useLatestRefetch"
 import { clearGuestActiveTable } from "@/lib/guest-active-table"
 import {
-  createSupabaseTableSessionAdapter,
   isStaleCartItemError,
   type AddCartItemInput,
   type PlaceTableRoundResult,
@@ -89,9 +86,7 @@ export function useTableSession(
 ): TableSessionState {
   const [fallbackPort] = useState<TableSessionPort>(() =>
     options.port ??
-    (isCloudflareD1Backend()
-      ? createApiTableSessionAdapter()
-      : createSupabaseTableSessionAdapter(createClient()))
+    createApiTableSessionAdapter()
   )
   const port = options.port ?? fallbackPort
 

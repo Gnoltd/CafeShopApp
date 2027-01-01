@@ -1,16 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
-  saveMenuItemWithPort,
   type MenuCategory,
   type MenuItem,
   type MenuPort,
 } from "@/lib/supabase/menu-data"
 import { MenuManagement } from "./menu-management"
-
-const mocks = vi.hoisted(() => ({
-  createClient: vi.fn(),
-}))
 
 vi.mock("next-intl", () => ({
   useLocale: () => "en",
@@ -22,10 +17,6 @@ vi.mock("next/image", () => ({
   default: ({ src, alt }: { src: string; alt: string }) => (
     <span data-testid="next-image" data-src={src} aria-label={alt} />
   ),
-}))
-
-vi.mock("@/lib/supabase/client", () => ({
-  createClient: () => mocks.createClient(),
 }))
 
 const CATEGORIES: MenuCategory[] = [
@@ -146,26 +137,15 @@ function createInMemoryMenuPort(
       maxSelect: 1,
       options: [{ id: `opt-${id}`, nameVi: input.nameVi, nameEn: input.nameEn, priceDelta: input.priceDelta }],
     })),
-    setItemModifierGroups: vi.fn(async () => undefined),
-    setItemCategories: vi.fn(async (itemId, categoryIds) => {
-      items = items.map((item) => (item.id === itemId ? { ...item, categoryIds: [...categoryIds] } : item))
-    }),
-    setItemSizes: vi.fn(async (itemId, sizes) => {
-      items = items.map((item) =>
-        item.id === itemId
-          ? {
-              ...item,
-              sizes: sizes.map((s: { name: string; priceDelta: number }, idx: number) => ({
-                id: `sz-${idx}`,
-                name: s.name,
-                priceDelta: s.priceDelta,
-              })),
-            }
-          : item
-      )
-    }),
     uploadMenuItemImage: vi.fn(async () => "https://cdn.example.com/uploaded.png"),
-    saveMenuItem: vi.fn(async (input) => saveMenuItemWithPort(port, input)),
+    // Mirrors the Worker: one save writes the item, its categories and its sizes together.
+    saveMenuItem: vi.fn(async (input) => {
+      const item = input.imageFile ? { ...input.item, imageUrl: await port.uploadMenuItemImage(input.imageFile) } : input.item
+      const saved = input.editingId ? await port.updateMenuItem(input.editingId, item) : await port.createMenuItem(item)
+      const sizes = input.sizes.map((s: { name: string; priceDelta: number }, idx: number) => ({ id: `sz-${idx}`, ...s }))
+      items = items.map((i) => (i.id === saved.id ? { ...i, categoryIds: [...item.categoryIds], sizes } : i))
+      return structuredClone(items.find((i) => i.id === saved.id)!)
+    }),
   }
 
   return {
@@ -176,24 +156,7 @@ function createInMemoryMenuPort(
 }
 
 describe("MenuManagement and MenuCategoriesCard (Seam 4: real menu-data orchestration + MenuPort)", () => {
-  beforeEach(() => {
-    mocks.createClient.mockReset()
-    mocks.createClient.mockImplementation(() => ({ id: "supabase-client" }))
-  })
-
-  it("never calls createClient when a MenuPort is injected and keeps default client stable across rerenders", () => {
-    const { port } = createInMemoryMenuPort()
-    const { unmount } = render(<MenuManagement categories={CATEGORIES} initialItems={ITEMS} port={port} />)
-    expect(mocks.createClient).not.toHaveBeenCalled()
-    unmount()
-
-    const { rerender } = render(<MenuManagement categories={CATEGORIES} initialItems={ITEMS} />)
-    expect(mocks.createClient).toHaveBeenCalledTimes(1)
-    rerender(<MenuManagement categories={CATEGORIES} initialItems={ITEMS} />)
-    expect(mocks.createClient).toHaveBeenCalledTimes(1)
-  })
-
-  it("creates a new Menu Item through real saveMenuItemWithPort orchestration and renders it in the catalog list", async () => {
+  it("creates a new Menu Item through the port and renders it in the catalog list", async () => {
     const store = createInMemoryMenuPort()
 
     render(<MenuManagement categories={CATEGORIES} initialItems={ITEMS} port={store.port} />)

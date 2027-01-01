@@ -1,4 +1,3 @@
-import type { SupabaseClient } from "@supabase/supabase-js"
 import type {
   MenuCategory,
   MenuItem,
@@ -576,68 +575,3 @@ export function resolvePhadinMenuItemById(id: string, dbItem: MenuItem | null): 
   return attachCuratedMenuImages([dbItem])[0]
 }
 
-/**
- * Idempotently syncs the 5 Phadin categories and 27 beverage items into
- * Supabase when called with an authenticated manager/admin client.
- * Safely no-ops if the caller lacks write permissions.
- */
-export async function syncPhadinMenuIfNeeded(
-  supabase: SupabaseClient,
-  currentItems: MenuItem[]
-): Promise<boolean> {
-  if (!isLegacySeedCatalog(currentItems)) return false
-
-  const { error: catErr } = await supabase.from("categories").upsert(
-    PHADIN_CATEGORIES.map((c) => ({
-      id: c.id,
-      name_vi: c.nameVi,
-      name_en: c.nameEn,
-      sort_order: c.sortOrder,
-    })),
-    { onConflict: "id" }
-  )
-  if (catErr) return false
-
-  const { error: itemErr } = await supabase.from("menu_items").upsert(
-    PHADIN_MENU_ITEMS.map((item) => ({
-      id: item.id,
-      name_vi: item.nameVi,
-      name_en: item.nameEn,
-      description_vi: item.descriptionVi,
-      description_en: item.descriptionEn,
-      base_price: item.basePrice,
-      icon: item.icon,
-      is_available: item.isAvailable,
-      is_popular: item.isPopular,
-      image_url: item.imageUrl,
-      has_size_options: item.hasSizeOptions,
-    })),
-    { onConflict: "id" }
-  )
-  if (itemErr) return false
-
-  const itemIds = PHADIN_MENU_ITEMS.map((item) => item.id)
-  await supabase.from("menu_item_categories").delete().in("menu_item_id", itemIds)
-  await supabase.from("menu_item_categories").insert(
-    PHADIN_MENU_ITEMS.flatMap((item) =>
-      item.categoryIds.map((categoryId) => ({
-        menu_item_id: item.id,
-        category_id: categoryId,
-      }))
-    )
-  )
-
-  await supabase.from("menu_item_sizes").delete().in("menu_item_id", itemIds)
-  await supabase.from("menu_item_sizes").insert(
-    PHADIN_MENU_ITEMS.flatMap((item) =>
-      item.sizes.map((size) => ({
-        menu_item_id: item.id,
-        name: size.name,
-        price_delta: size.priceDelta,
-        sort_order: size.sortOrder,
-      }))
-    )
-  )
-
-  return true
-}

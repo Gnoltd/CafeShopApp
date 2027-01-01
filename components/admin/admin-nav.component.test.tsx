@@ -50,12 +50,8 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
 }))
 
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: vi.fn().mockResolvedValue({}),
-}))
-
-vi.mock("@/lib/get-current-role", () => ({
-  getCurrentRole: vi.fn(async () => mocks.role),
+vi.mock("@/lib/get-server-role", () => ({
+  getServerRole: vi.fn(async () => mocks.role),
 }))
 
 vi.mock("@/components/admin/staff-accounts", () => ({

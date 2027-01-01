@@ -1,26 +1,12 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { createServerClient } from "@supabase/ssr"
 import createIntlMiddleware from "next-intl/middleware"
 import { routing } from "./i18n/routing"
 import { resolveRedirect } from "./lib/roles"
-import {
-  splitLocaleFromPathname,
-  getSupabaseAuthCookieName,
-  hasSupabaseAuthCookie,
-} from "./lib/middleware-rules"
-import { getCurrentRole } from "./lib/get-current-role"
-import { authCookieOptions } from "./lib/supabase/cookie-options"
-import { isCloudflareD1Backend } from "./lib/backend-mode"
+import { splitLocaleFromPathname } from "./lib/middleware-rules"
 import { CF_SESSION_COOKIE_NAME, resolveStaffSession } from "./lib/cloudflare/auth"
 import { getOptionalCloudflareEnv } from "./lib/cloudflare/env"
 
 const handleI18nRouting = createIntlMiddleware(routing)
-
-// Same host backs REST/Auth (https) and Realtime (wss) -- both need to be
-// allowed in connect-src; the public Storage bucket serving menu photos
-// needs the https origin in img-src too.
-const SUPABASE_ORIGIN = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, "")
-const SUPABASE_WS_ORIGIN = SUPABASE_ORIGIN.replace(/^https:/, "wss:")
 
 function generateNonce(): string {
   const bytes = new Uint8Array(16)
@@ -37,23 +23,8 @@ function generateNonce(): string {
 // carry a per-element nonce -- CSS injection alone can't achieve script
 // execution, so this is a deliberately narrower risk than script-src would be.
 function buildCsp(nonce: string): string {
-  const useCloudflare = isCloudflareD1Backend()
-  const imgSources = [
-    `'self'`,
-    "data:",
-    "blob:",
-    ...(useCloudflare ? [] : [SUPABASE_ORIGIN]),
-    "https://images.unsplash.com",
-  ]
-    .filter(Boolean)
-    .join(" ")
-  const connectSources = [
-    `'self'`,
-    "https://challenges.cloudflare.com",
-    ...(useCloudflare ? [] : [SUPABASE_ORIGIN, SUPABASE_WS_ORIGIN]),
-  ]
-    .filter(Boolean)
-    .join(" ")
+  const imgSources = `'self' data: blob: https://images.unsplash.com`
+  const connectSources = `'self' https://challenges.cloudflare.com`
 
   return [
     `default-src 'self'`,
@@ -98,57 +69,20 @@ function applySecurityHeaders(headers: Headers, csp: string) {
 }
 
 async function resolveRole(request: NextRequest): Promise<string | null> {
-  if (isCloudflareD1Backend()) {
-    try {
-      // Skip the D1 lookup entirely for guests without a staff session cookie.
-      const rawToken = request.cookies.get(CF_SESSION_COOKIE_NAME)?.value
-      if (!rawToken) return null
-
-      const env = await getOptionalCloudflareEnv()
-      if (!env?.DB) return null
-
-      const session = await resolveStaffSession(env.DB, rawToken, {
-        sessionPepper: env.AUTH_SESSION_PEPPER,
-      })
-      return session?.role ?? null
-    } catch {
-      return null
-    }
-  }
-
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabasePublishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-
-  if (!supabaseUrl || !supabasePublishableKey) return null
-
   try {
-    // Skip the network round trip (Auth getUser() + a profiles SELECT)
-    // entirely for a request that can't possibly be authenticated -- no
-    // Supabase auth cookie present at all. This is the common case (every
-    // guest request) and was previously paying for two full round trips
-    // just to learn "anonymous".
-    const storageKey = getSupabaseAuthCookieName(supabaseUrl)
-    if (!storageKey) return null
-    const cookieNames = request.cookies.getAll().map((cookie) => cookie.name)
-    if (!hasSupabaseAuthCookie(cookieNames, storageKey)) return null
+    // Skip the D1 lookup entirely for guests without a staff session cookie.
+    const rawToken = request.cookies.get(CF_SESSION_COOKIE_NAME)?.value
+    if (!rawToken) return null
 
-    const supabase = createServerClient(supabaseUrl, supabasePublishableKey, {
-      cookieOptions: authCookieOptions,
-      cookies: {
-        getAll() {
-          return request.cookies.getAll()
-        },
-        setAll() {
-          // Cookie writes are handled by the outer response from next-intl's middleware;
-          // this read-only client is only used here to resolve the current user's role.
-        },
-      },
+    const env = await getOptionalCloudflareEnv()
+    if (!env?.DB) return null
+
+    const session = await resolveStaffSession(env.DB, rawToken, {
+      sessionPepper: env.AUTH_SESSION_PEPPER,
     })
-
-    return await getCurrentRole(supabase)
+    return session?.role ?? null
   } catch {
-    // Supabase unreachable or misconfigured — fall through and treat the request as anonymous
-    // rather than taking the whole site down.
+    // D1 unreachable: treat the request as anonymous rather than taking the site down.
     return null
   }
 }

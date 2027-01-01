@@ -7,9 +7,7 @@ import { addSelectionToActiveTable } from "./customer-active-table-order"
 // with the Cloudflare TableSessionPort adapter stubbed at its boundary (errors are HttpApiError(code)).
 
 const addCartItem = vi.hoisted(() => vi.fn())
-vi.mock("@/lib/backend-mode", () => ({ isCloudflareD1Backend: () => true }))
 vi.mock("@/lib/api/table-session-adapter", () => ({ createApiTableSessionAdapter: () => ({ addCartItem }) }))
-vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({}) }))
 
 beforeEach(() => {
   window.localStorage.clear()
