@@ -62,5 +62,6 @@ next-env.d.ts
 .worktrees/
 supabase/.temp/
 strix_runs/
+graphify-out/
 
 .vercel

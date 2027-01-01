@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { useTranslations } from "next-intl"
+import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FormDialog } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -86,15 +87,18 @@ export function StaffMemberForm({
 
       <div className="space-y-1.5">
         <label className="text-xs font-medium text-muted-foreground">{t("role")}</label>
-        <select
-          value={role}
-          onChange={(e) => setRole(e.target.value as StaffRole)}
-          className="nb-border-sm h-10 w-full rounded-lg bg-card px-3 text-sm text-card-foreground focus:outline-none"
-        >
-          <option value="staff">{t("roleStaff")}</option>
-          <option value="manager">{t("roleManager")}</option>
-          <option value="admin">{t("roleAdmin")}</option>
-        </select>
+        <div className="relative">
+          <select
+            value={role}
+            onChange={(e) => setRole(e.target.value as StaffRole)}
+            className="nb-border-sm h-10 w-full cursor-pointer appearance-none rounded-lg bg-card pl-3 pr-9 text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+          >
+            <option value="staff">{t("roleStaff")}</option>
+            <option value="manager">{t("roleManager")}</option>
+            <option value="admin">{t("roleAdmin")}</option>
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        </div>
       </div>
 
       {isEditing && (

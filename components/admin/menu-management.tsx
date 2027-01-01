@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react"
 import Image from "next/image"
 import { useLocale, useTranslations } from "next-intl"
-import { Coffee, CupSoda, Cookie, Milk, Search, Plus, Pencil, Trash2 } from "lucide-react"
+import { ChevronDown, Coffee, CupSoda, Cookie, Milk, Search, Plus, Pencil, Trash2 } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/dialog"
@@ -229,22 +229,25 @@ export function MenuManagement({
               className="nb-border h-12 rounded-xl bg-card pl-10"
             />
           </div>
-          <select
-            value={selectedCategoryIds[0] ?? ""}
-            onChange={(e) => {
-              setSelectedCategoryIds(e.target.value ? [e.target.value] : [])
-              setCurrentPage(1)
-            }}
-            aria-label={t("categoryLabel")}
-            className="nb-border h-12 rounded-xl bg-card px-4 text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
-          >
-            <option value="">{t("allCategoriesOption")}</option>
-            {categoryList.map((category) => (
-              <option key={category.id} value={category.id}>
-                {locale === "vi" ? category.nameVi : category.nameEn}
-              </option>
-            ))}
-          </select>
+          <div className="relative">
+            <select
+              value={selectedCategoryIds[0] ?? ""}
+              onChange={(e) => {
+                setSelectedCategoryIds(e.target.value ? [e.target.value] : [])
+                setCurrentPage(1)
+              }}
+              aria-label={t("categoryLabel")}
+              className="nb-border h-12 cursor-pointer appearance-none rounded-xl bg-card pl-4 pr-10 text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+            >
+              <option value="">{t("allCategoriesOption")}</option>
+              {categoryList.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {locale === "vi" ? category.nameVi : category.nameEn}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          </div>
         </div>
         <Button variant="neubrutal" className="h-12 w-full gap-2 rounded-xl px-5 tracking-wider sm:w-auto" onClick={() => setFormMode({ type: "add" })}>
           <Plus className="h-5 w-5" />
