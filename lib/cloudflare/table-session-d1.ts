@@ -448,15 +448,10 @@ export async function addD1CartItem(
         .prepare("INSERT OR IGNORE INTO table_sessions (id, table_id, status) VALUES (?, ?, 'active')")
         .bind(newSessionId, tableRow.id),
       db
-        .prepare(
-          "UPDATE tables SET status = 'occupied', cleaning_notified_at = NULL WHERE id = ? AND status IN ('available', 'cleaning')"
-        )
-        .bind(tableRow.id),
-      db
         .prepare("SELECT id, payment_pending FROM table_sessions WHERE table_id = ? AND status = 'active' LIMIT 1")
         .bind(tableRow.id),
     ])
-    const createdSession = (createdBatch[2]?.results?.[0] ?? null) as {
+    const createdSession = (createdBatch[1]?.results?.[0] ?? null) as {
       id: string
       payment_pending: number
     } | null
@@ -837,9 +832,6 @@ export async function abandonD1TableSession(db: D1Database, qrToken: string): Pr
         "UPDATE table_sessions SET status = 'abandoned', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
       )
       .bind(session.id),
-    db
-      .prepare("UPDATE tables SET status = 'available' WHERE id = ? AND status = 'occupied'")
-      .bind(table.id),
   ])
 
   return true

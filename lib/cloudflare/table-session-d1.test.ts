@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createRealSqliteD1 } from "./d1-test-harness"
 import { createD1MenuItem, createD1ModifierGroup, setD1ItemModifierGroups, setD1ItemSizes } from "./menu-d1"
 import { createD1StaffMember } from "./auth"
-import { cancelD1Order, createD1Table, getD1TablesWithQrTokens } from "./kds-tables-d1"
+import { cancelD1Order, createD1Table, getD1TablesWithQrTokens, markD1OrderItemsServed, settleD1Rounds } from "./kds-tables-d1"
 import {
   abandonD1TableSession,
   addD1CartItem,
@@ -491,5 +491,47 @@ describe("Bill Request (cash checkout)", () => {
     expect((await getD1TableSession(db, fx.tokenA)).unpaidTotal).toBe(20000)
     const bill = await checkoutD1TableSessionCash(db, fx.tokenA)
     expect(bill).toMatchObject({ chargeTotal: 20000, orderIds: [kept.orderId] })
+  })
+})
+
+describe("Table occupancy follows its Table Session", () => {
+  // The single rule: a Table is occupied exactly while it has an active Table Session.
+  async function expectConsistent(expectedOpen: boolean) {
+    expect((await getD1TableSession(db, fx.tokenA)).hasSession).toBe(expectedOpen)
+    expect(await tableStatus(fx.tableAId)).toBe(expectedOpen ? "occupied" : "available")
+  }
+  const cancelBy = async (orderId: string) => {
+    const staff = await createD1StaffMember(db, { fullName: "Lan", email: `lan${orderId}@test.vn`, role: "staff" })
+    await cancelD1Order(db, orderId, { actorUserId: staff.userId, actorName: "Lan", actorRole: "staff", reason: "Khách đổi ý" })
+  }
+
+  it("opens on the first add, survives a cancel while the Draft Cart holds items, closes on abandon", async () => {
+    await expectConsistent(false)
+    await addD1CartItem(db, fx.tokenA, { menuItemId: fx.cookieId, modifierIds: [] })
+    await expectConsistent(true)
+    const r = await placeD1TableRound(db, fx.tokenA)
+    await addD1CartItem(db, fx.tokenA, { menuItemId: fx.cookieId, modifierIds: [] })
+    await cancelBy(r.orderId)
+    await expectConsistent(true) // Draft Cart still has a line
+    expect(await abandonD1TableSession(db, fx.tokenA)).toBe(true)
+    await expectConsistent(false)
+  })
+
+  it("closes when the last open Round is cancelled with an empty Draft Cart", async () => {
+    await addD1CartItem(db, fx.tokenA, { menuItemId: fx.cookieId, modifierIds: [] })
+    const r = await placeD1TableRound(db, fx.tokenA)
+    await cancelBy(r.orderId)
+    await expectConsistent(false)
+  })
+
+  it("closes when the last Round is paid and served, and reopens for the next guests", async () => {
+    await addD1CartItem(db, fx.tokenA, { menuItemId: fx.cookieId, modifierIds: [] })
+    const r = await placeD1TableRound(db, fx.tokenA)
+    await settleD1Rounds(db, [r.orderId])
+    await expectConsistent(true) // paid, not yet served
+    await markD1OrderItemsServed(db, [r.orderId])
+    await expectConsistent(false)
+    await addD1CartItem(db, fx.tokenA, { menuItemId: fx.cookieId, modifierIds: [] })
+    await expectConsistent(true)
   })
 })
